@@ -32,7 +32,9 @@ class TestUserManager:
             User.objects.create_user(email="", password=PASSWORD)
 
     def test_create_superuser_sets_staff_and_superuser(self):
-        user = User.objects.create_superuser(email="admin@example.com", password=PASSWORD)
+        user = User.objects.create_superuser(
+            email="admin@example.com", password=PASSWORD
+        )
 
         assert user.is_staff
         assert user.is_superuser

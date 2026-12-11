@@ -13,12 +13,14 @@ def normalize_email_address(email: str) -> str:
     return email.strip().lower()
 
 
-class UserManager(BaseUserManager):
+class UserManager(BaseUserManager["User"]):
     """Manager for a user model that logs in with an email instead of a username."""
 
     use_in_migrations = True
 
-    def _create_user(self, email: str, password: str | None, **extra_fields: Any) -> User:
+    def _create_user(
+        self, email: str, password: str | None, **extra_fields: Any
+    ) -> User:
         if not email:
             raise ValueError("The email address must be set.")
         user = self.model(email=normalize_email_address(email), **extra_fields)
