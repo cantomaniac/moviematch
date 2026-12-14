@@ -27,6 +27,18 @@ services:
     ports:
       - "8000:8000"
 
+  worker:
+    <<: *app
+    command: celery -A config worker -Q default,sync -l info
+    environment:
+      <<: *app-env
+
+  beat:
+    <<: *app
+    command: celery -A config beat -l info
+    environment:
+      <<: *app-env
+
   db:
     image: postgres:17-alpine
     environment:

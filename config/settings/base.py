@@ -34,6 +34,8 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    # Third-party apps
+    "django_celery_beat",
     # Local apps
     "apps.core",
     "apps.users",
@@ -138,6 +140,28 @@ EMAIL_HOST_USER = EMAIL_CONFIG.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = EMAIL_CONFIG.get("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = EMAIL_CONFIG.get("EMAIL_USE_TLS", False)
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="noreply@localhost")
+
+
+# Redis
+# One Redis server, one logical DB per role:
+# 0 = Celery broker, 1 = Django cache (Day 6), 2 = Channels layer (Day 17).
+
+REDIS_URL = env("REDIS_URL", default="redis://localhost:6379").rstrip("/")
+
+
+# Celery
+# https://docs.celeryq.dev/en/stable/userguide/configuration.html
+
+CELERY_BROKER_URL = f"{REDIS_URL}/0"
+CELERY_TASK_ACKS_LATE = True  # re-run a task if the worker dies mid-task
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1  # take one task at a time
+CELERY_TASK_SERIALIZER = "json"
+CELERY_RESULT_SERIALIZER = "json"
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_TIME_LIMIT = 300  # seconds
+CELERY_TASK_DEFAULT_QUEUE = "default"  # TMDB tasks go to the "sync" queue
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 
 
 # Default primary key field type

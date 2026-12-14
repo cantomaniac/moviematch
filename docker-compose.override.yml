@@ -1,9 +1,20 @@
 # Development overrides, applied automatically on top of docker-compose.yml:
 # dev settings, the source mounted into the container, and auto-reload.
+# Celery has no auto-reload: after changing a task, run
+# `docker compose restart worker beat`.
+x-dev: &dev
+  environment:
+    DJANGO_SETTINGS_MODULE: config.settings.dev
+  volumes:
+    - .:/app
+
 services:
   web:
+    <<: *dev
     command: python manage.py runserver 0.0.0.0:8000
-    environment:
-      DJANGO_SETTINGS_MODULE: config.settings.dev
-    volumes:
-      - .:/app
+
+  worker:
+    <<: *dev
+
+  beat:
+    <<: *dev
