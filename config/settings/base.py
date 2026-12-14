@@ -9,6 +9,8 @@ from pathlib import Path
 
 import environ
 
+from apps.core.logging import build_logging_config, configure_structlog
+
 # Repository root: config/settings/base.py -> config/settings -> config -> root
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -44,6 +46,8 @@ INSTALLED_APPS = [
 AUTH_USER_MODEL = "users.User"
 
 MIDDLEWARE = [
+    # First, so every later log line of the request carries the ID.
+    "apps.core.middleware.RequestIDMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -162,6 +166,17 @@ CELERY_TASK_TIME_LIMIT = 300  # seconds
 CELERY_TASK_DEFAULT_QUEUE = "default"  # TMDB tasks go to the "sync" queue
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+# Keep our LOGGING config in workers instead of Celery's own log format.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
+
+
+# Logging
+# console = coloured lines for people; json = one JSON object per line for log tools.
+
+LOG_FORMAT = env("LOG_FORMAT", default="console")
+LOG_LEVEL = env("LOG_LEVEL", default="INFO")
+LOGGING = build_logging_config(LOG_FORMAT, LOG_LEVEL)
+configure_structlog()
 
 
 # Default primary key field type

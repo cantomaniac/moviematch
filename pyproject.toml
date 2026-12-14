@@ -10,6 +10,7 @@ dependencies = [
     "django-celery-beat>=2.9.0",
     "django-environ>=0.14.0",
     "psycopg[binary]>=3.3.9",
+    "structlog>=26.1.0",
 ]
 
 [dependency-groups]
