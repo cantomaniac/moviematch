@@ -1,0 +1,9 @@
+# Development overrides, applied automatically on top of docker-compose.yml:
+# dev settings, the source mounted into the container, and auto-reload.
+services:
+  web:
+    command: python manage.py runserver 0.0.0.0:8000
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.dev
+    volumes:
+      - .:/app

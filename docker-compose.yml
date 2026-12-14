@@ -1,0 +1,63 @@
+# Full local stack. docker-compose.override.yml (dev) is applied on top
+# automatically by `docker compose up`.
+name: moviematch
+
+# Service hostnames replace the localhost URLs from .env inside containers.
+x-app-env: &app-env
+  DATABASE_URL: postgres://app:app@db:5432/app
+  REDIS_URL: redis://redis:6379
+  EMAIL_URL: smtp://mailpit:1025
+
+x-app: &app
+  build: .
+  image: moviematch:dev
+  env_file: .env
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  web:
+    <<: *app
+    environment:
+      <<: *app-env
+      RUN_MIGRATIONS: "1"
+    ports:
+      - "8000:8000"
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - "1025:1025" # SMTP
+      - "8025:8025" # web UI
+
+volumes:
+  pgdata:
