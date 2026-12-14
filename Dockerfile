@@ -45,5 +45,9 @@ USER app
 
 EXPOSE 8000
 
+# The slim image has no curl; urlopen raises (exit 1) on errors and non-2xx.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live/', timeout=4)"]
+
 ENTRYPOINT ["docker/entrypoint.sh"]
 CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "config.asgi:application"]

@@ -32,12 +32,16 @@ services:
     command: celery -A config worker -Q default,sync -l info
     environment:
       <<: *app-env
+    healthcheck:
+      disable: true # the image's check calls the web server, which isn't running here
 
   beat:
     <<: *app
     command: celery -A config beat -l info
     environment:
       <<: *app-env
+    healthcheck:
+      disable: true
 
   db:
     image: postgres:17-alpine
