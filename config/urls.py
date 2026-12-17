@@ -18,7 +18,13 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
+# Every API route lives under /api/v1/; a future v2 can sit next to it.
+api_v1_patterns = [
+    path("", include("apps.users.api.urls")),
+]
+
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("api/v1/", include(api_v1_patterns)),
     path("", include("apps.core.urls")),
 ]

@@ -18,6 +18,11 @@ class UserManager(BaseUserManager["User"]):
 
     use_in_migrations = True
 
+    def get_by_natural_key(self, username: str | None) -> User:
+        # Used by authenticate(): makes login ignore case and stray spaces,
+        # matching how emails are stored.
+        return super().get_by_natural_key(normalize_email_address(username or ""))
+
     def _create_user(
         self, email: str, password: str | None, **extra_fields: Any
     ) -> User:
