@@ -29,6 +29,12 @@ def sync_genres() -> dict[str, int]:
         return services.sync_genres(tmdb).as_dict()
 
 
+@shared_task(name="catalog.sync_providers", **_retry_when_tmdb_is_down)
+def sync_providers() -> dict[str, int]:
+    with TMDBClient() as tmdb:
+        return services.sync_providers(tmdb).as_dict()
+
+
 # One batch makes up to BATCH_SIZE requests, so 1 batch/s per worker keeps us
 # at about 20 requests/s, well under TMDB's limit (~50/s).
 @shared_task(

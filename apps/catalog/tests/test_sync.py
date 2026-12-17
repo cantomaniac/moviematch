@@ -223,13 +223,16 @@ def test_sync_genres_task(tmdb_api, tmdb_json):
     assert result == {"created": 3, "updated": 0, "failed": 0}
 
 
-@pytest.mark.parametrize("task", [tasks.sync_genres, tasks.refresh_movie_batch])
+ALL_TASKS = [tasks.sync_genres, tasks.sync_providers, tasks.refresh_movie_batch]
+
+
+@pytest.mark.parametrize("task", ALL_TASKS)
 def test_tasks_retry_later_when_tmdb_is_down(task):
     assert task.autoretry_for == (TMDBUnavailable,)
     assert task.max_retries == 3
 
 
-@pytest.mark.parametrize("name", ["catalog.sync_genres", "catalog.refresh_movie_batch"])
+@pytest.mark.parametrize("name", [task.name for task in ALL_TASKS])
 def test_tasks_run_on_the_sync_queue(name):
     route = celery_app.amqp.router.route({}, name)
 
@@ -245,3 +248,119 @@ def test_task_does_not_leak_connections(tmdb_api, inception, monkeypatch):
     tasks.refresh_movie_batch.apply(args=[[27205]]).get()
 
     assert len(closed) == 1
+
+
+# Providers
+
+
+def test_sync_providers_keeps_the_best_rank_across_countries(tmdb, tmdb_api, tmdb_json):
+    # The same list for both countries; display_priorities ranks them per
+    # country: Netflix is 1st in PL and 2nd in DE, Prime 4th in PL, 1st in DE.
+    route = tmdb_api.get("/watch/providers/movie").respond(
+        json=tmdb_json("providers_pl")
+    )
+
+    stats = services.sync_providers(tmdb, ["PL", "DE"])
+
+    regions = [call.request.url.params["watch_region"] for call in route.calls]
+    assert regions == ["PL", "DE"]
+    assert stats.as_dict() == {"created": 2, "updated": 0, "failed": 0}
+    assert dict(Provider.objects.values_list("name", "display_priority")) == {
+        "Netflix": 1,
+        "Amazon Prime Video": 1,
+    }
+
+
+def test_sync_providers_adds_providers_only_one_country_has(tmdb, tmdb_api):
+    only_de = {
+        "provider_id": 337,
+        "provider_name": "Disney Plus",
+        "logo_path": "/disney.jpg",
+        "display_priority": 9,
+        "display_priorities": {"DE": 5},
+    }
+    tmdb_api.get("/watch/providers/movie", params={"watch_region": "PL"}).respond(
+        json={"results": []}
+    )
+    tmdb_api.get("/watch/providers/movie", params={"watch_region": "DE"}).respond(
+        json={"results": [only_de]}
+    )
+
+    services.sync_providers(tmdb, ["PL", "DE"])
+
+    disney = Provider.objects.get(tmdb_id=337)
+    assert (disney.name, disney.logo_path, disney.display_priority) == (
+        "Disney Plus",
+        "/disney.jpg",
+        5,
+    )
+
+
+def test_sync_providers_updates_existing_rows(tmdb, tmdb_api, tmdb_json):
+    make_provider("Netflix (old)", tmdb_id=8, display_priority=50)
+    tmdb_api.get("/watch/providers/movie").respond(json=tmdb_json("providers_pl"))
+
+    stats = services.sync_providers(tmdb, ["PL"])
+
+    assert stats.as_dict() == {"created": 1, "updated": 1, "failed": 0}
+    netflix = Provider.objects.get(tmdb_id=8)
+    assert (netflix.name, netflix.display_priority) == ("Netflix", 1)
+
+
+def test_sync_providers_twice_changes_nothing(tmdb, tmdb_api, tmdb_json):
+    tmdb_api.get("/watch/providers/movie").respond(json=tmdb_json("providers_pl"))
+    services.sync_providers(tmdb, ["PL", "DE"])
+    rows = Provider.objects.values_list("tmdb_id", "name", "display_priority")
+    before = sorted(rows)
+
+    stats = services.sync_providers(tmdb, ["PL", "DE"])
+
+    assert stats.as_dict() == {"created": 0, "updated": 2, "failed": 0}
+    assert sorted(rows.all()) == before
+
+
+def test_movie_sync_after_provider_sync_keeps_the_rank(tmdb, tmdb_api, tmdb_json):
+    tmdb_api.get("/watch/providers/movie").respond(json=tmdb_json("providers_pl"))
+    services.sync_providers(tmdb, ["PL"])
+
+    # The movie's own provider list says Netflix has global priority 3.
+    services.upsert_movie(TMDBMovie.from_api(tmdb_json("movie_details")), ["PL"])
+
+    assert Provider.objects.get(tmdb_id=8).display_priority == 1
+
+
+def test_sync_providers_uses_supported_countries_by_default(
+    settings, tmdb, tmdb_api, tmdb_json
+):
+    settings.SUPPORTED_COUNTRIES = ["GB", "UA"]
+    route = tmdb_api.get("/watch/providers/movie").respond(
+        json=tmdb_json("providers_pl")
+    )
+
+    services.sync_providers(tmdb)
+
+    regions = [call.request.url.params["watch_region"] for call in route.calls]
+    assert regions == ["GB", "UA"]
+
+
+def test_sync_providers_saves_nothing_if_a_country_fails(tmdb, tmdb_api, tmdb_json):
+    tmdb_api.get("/watch/providers/movie", params={"watch_region": "PL"}).respond(
+        json=tmdb_json("providers_pl")
+    )
+    tmdb_api.get("/watch/providers/movie", params={"watch_region": "DE"}).respond(503)
+
+    with pytest.raises(TMDBUnavailable):
+        services.sync_providers(tmdb, ["PL", "DE"])
+
+    # Ranks are computed from all countries together, so a partial result
+    # would be wrong: nothing is written, and the task retries later.
+    assert not Provider.objects.exists()
+
+
+@pytest.mark.usefixtures("tmdb_settings")
+def test_sync_providers_task(tmdb_api, tmdb_json):
+    tmdb_api.get("/watch/providers/movie").respond(json=tmdb_json("providers_pl"))
+
+    result = tasks.sync_providers.apply().get()
+
+    assert result == {"created": 2, "updated": 0, "failed": 0}

@@ -55,13 +55,22 @@ def _upsert_genres(genres: Iterable[TMDBGenre]) -> SyncStats:
     return SyncStats(created=len(by_id.keys() - existing), updated=len(existing))
 
 
-def _upsert_providers(providers: Iterable[TMDBProvider]) -> None:
-    """Add providers seen in a movie's availability; keep names and logos fresh.
+def _upsert_providers(
+    providers: Iterable[TMDBProvider], *, update_priority: bool = False
+) -> SyncStats:
+    """Add providers and keep names and logos fresh.
 
-    display_priority is left alone on update: the per-movie lists carry a
-    global priority, and `sync_providers` sets the per-country one.
+    Movie syncs leave display_priority alone on update (update_priority=False):
+    the per-movie lists only carry TMDB's global priority, while
+    `sync_providers` computes a better one from the per-country lists.
     """
     by_id = {p.id: p for p in providers}
+    existing = set(
+        Provider.objects.filter(tmdb_id__in=by_id).values_list("tmdb_id", flat=True)
+    )
+    update_fields = ["name", "logo_path", "updated_at"]
+    if update_priority:
+        update_fields.append("display_priority")
     Provider.objects.bulk_create(
         [
             Provider(
@@ -74,13 +83,37 @@ def _upsert_providers(providers: Iterable[TMDBProvider]) -> None:
         ],
         update_conflicts=True,
         unique_fields=["tmdb_id"],
-        update_fields=["name", "logo_path", "updated_at"],
+        update_fields=update_fields,
     )
+    return SyncStats(created=len(by_id.keys() - existing), updated=len(existing))
 
 
 def sync_genres(tmdb: TMDBClient) -> SyncStats:
     stats = _upsert_genres(tmdb.genres())
     logger.info("tmdb_genres_synced", **stats.as_dict())
+    return stats
+
+
+def sync_providers(
+    tmdb: TMDBClient, countries: Iterable[str] | None = None
+) -> SyncStats:
+    """Fetch the streaming services of every supported country and upsert them.
+
+    TMDB ranks providers per country, but we keep one display_priority per
+    provider: its best (lowest) rank in any supported country. Netflix, first
+    in PL, then sorts before a service that is only big elsewhere.
+    """
+    countries = list(
+        countries if countries is not None else settings.SUPPORTED_COUNTRIES
+    )
+    best: dict[int, TMDBProvider] = {}
+    for country in countries:
+        for provider in tmdb.providers(country).providers:
+            current = best.get(provider.id)
+            if current is None or provider.display_priority < current.display_priority:
+                best[provider.id] = provider
+    stats = _upsert_providers(best.values(), update_priority=True)
+    logger.info("tmdb_providers_synced", countries=countries, **stats.as_dict())
     return stats
 
 
