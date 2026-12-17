@@ -263,6 +263,15 @@ CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 TMDB_API_TOKEN = env("TMDB_API_TOKEN", default="")
 TMDB_BASE_URL = "https://api.themoviedb.org/3"
 
+# Countries we keep streaming availability for. TMDB lists ~100 per movie;
+# storing all of them would multiply the availability table for no use.
+SUPPORTED_COUNTRIES = env.list(
+    "SUPPORTED_COUNTRIES", default=["PL", "US", "GB", "DE", "UA"]
+)
+
+# TMDB work runs on its own queue so a long import never delays user-facing tasks.
+CELERY_TASK_ROUTES = {"catalog.*": {"queue": "sync"}}
+
 
 # Logging
 # console = coloured lines for people; json = one JSON object per line for log tools.
