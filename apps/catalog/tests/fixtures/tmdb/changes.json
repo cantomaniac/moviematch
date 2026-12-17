@@ -1,0 +1,9 @@
+{
+  "page": 1,
+  "total_pages": 3,
+  "total_results": 250,
+  "results": [
+    {"id": 27205, "adult": false},
+    {"id": 122906, "adult": false}
+  ]
+}

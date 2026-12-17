@@ -256,6 +256,14 @@ CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 
 
+# TMDB (https://developer.themoviedb.org/docs)
+# The API Read Access Token, sent as a Bearer header. Empty is allowed so the
+# app and tests run without one; the client refuses to start without it.
+
+TMDB_API_TOKEN = env("TMDB_API_TOKEN", default="")
+TMDB_BASE_URL = "https://api.themoviedb.org/3"
+
+
 # Logging
 # console = coloured lines for people; json = one JSON object per line for log tools.
 

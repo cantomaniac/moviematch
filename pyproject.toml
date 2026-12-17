@@ -12,8 +12,10 @@ dependencies = [
     "djangorestframework>=3.18.3",
     "djangorestframework-simplejwt>=5.5.1",
     "drf-spectacular[sidecar]>=0.30.0",
+    "httpx>=0.29.0",
     "psycopg[binary]>=3.3.9",
     "structlog>=26.1.0",
+    "tenacity>=9.2.1",
 ]
 
 [dependency-groups]
@@ -25,6 +27,7 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-django>=4.14.0",
+    "respx>=0.23.1",
     "ruff>=0.17.6",
 ]
 

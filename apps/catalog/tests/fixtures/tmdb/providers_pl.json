@@ -1,0 +1,18 @@
+{
+  "results": [
+    {
+      "provider_id": 8,
+      "provider_name": "Netflix",
+      "logo_path": "/netflix.jpg",
+      "display_priority": 3,
+      "display_priorities": {"PL": 1, "DE": 2}
+    },
+    {
+      "provider_id": 119,
+      "provider_name": "Amazon Prime Video",
+      "logo_path": "/prime.jpg",
+      "display_priority": 4,
+      "display_priorities": {"DE": 1}
+    }
+  ]
+}

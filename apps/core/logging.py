@@ -88,5 +88,9 @@ def build_logging_config(log_format: str, level: str) -> dict[str, Any]:
                 "level": level,
                 "propagate": False,
             },
+            # httpx logs every request at INFO; a TMDB import makes thousands.
+            # Failures still show up via the client's own tmdb_retry warnings.
+            "httpx": {"level": "WARNING"},
+            "httpcore": {"level": "WARNING"},
         },
     }
