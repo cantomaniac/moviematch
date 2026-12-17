@@ -6,6 +6,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.views import TokenObtainPairView
 
 from apps.users import services
 from apps.users.api.serializers import (
@@ -27,6 +28,7 @@ class RegisterView(APIView):
 
     permission_classes = (AllowAny,)
     authentication_classes = ()
+    throttle_scope = "auth"
 
     def post(self, request: Request) -> Response:
         serializer = RegisterSerializer(data=request.data)
@@ -62,6 +64,12 @@ class MeView(APIView):
                 serializers.as_serializer_error(exc)
             ) from exc
         return Response(UserSerializer(user).data)
+
+
+class TokenView(TokenObtainPairView):
+    """Log in with email + password; returns an access and a refresh token."""
+
+    throttle_scope = "auth"
 
 
 class LogoutView(APIView):

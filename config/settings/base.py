@@ -165,6 +165,13 @@ REST_FRAMEWORK = {
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "EXCEPTION_HANDLER": "apps.core.exceptions.api_exception_handler",
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
+    # Only views that set `throttle_scope` are limited. Counters live in the
+    # cache (Redis), so every web process shares them. Anonymous callers are
+    # counted per IP address, logged-in users per account.
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
+    "DEFAULT_THROTTLE_RATES": {
+        "auth": "10/min",  # register and log in: slows down password guessing
+    },
 }
 
 
@@ -188,6 +195,18 @@ SIMPLE_JWT = {
 # 0 = Celery broker, 1 = Django cache (Day 6), 2 = Channels layer (Day 17).
 
 REDIS_URL = env("REDIS_URL", default="redis://localhost:6379").rstrip("/")
+
+
+# Cache
+# Shared by all processes: API throttle counters now, cached data from Day 6.
+
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": f"{REDIS_URL}/1",
+        "KEY_PREFIX": "moviematch",
+    },
+}
 
 
 # Celery
