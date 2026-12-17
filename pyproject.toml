@@ -9,6 +9,7 @@ dependencies = [
     "django>=5.2,<5.3",
     "django-celery-beat>=2.9.0",
     "django-environ>=0.14.0",
+    "djangorestframework>=3.18.3",
     "psycopg[binary]>=3.3.9",
     "structlog>=26.1.0",
 ]
@@ -17,6 +18,7 @@ dependencies = [
 dev = [
     "celery-types>=0.26.0",
     "django-stubs>=6.1.2",
+    "djangorestframework-stubs>=3.18.2",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
