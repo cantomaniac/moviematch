@@ -41,6 +41,8 @@ INSTALLED_APPS = [
     "django_celery_beat",
     "rest_framework",
     "rest_framework_simplejwt.token_blacklist",
+    "drf_spectacular",
+    "drf_spectacular_sidecar",  # Swagger UI / ReDoc files served locally, no CDN
     # Local apps
     "apps.core",
     "apps.users",
@@ -164,6 +166,7 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
     "EXCEPTION_HANDLER": "apps.core.exceptions.api_exception_handler",
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
     # Only views that set `throttle_scope` are limited. Counters live in the
     # cache (Redis), so every web process shares them. Anonymous callers are
@@ -172,6 +175,32 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "auth": "10/min",  # register and log in: slows down password guessing
     },
+}
+
+
+# OpenAPI schema and docs (drf-spectacular)
+# https://drf-spectacular.readthedocs.io/en/latest/settings.html
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "MovieMatch API",
+    "DESCRIPTION": (
+        "Pick a movie alone or with your partner.\n\n"
+        "**Try it here:** register with `POST /auth/register/`, get tokens with "
+        "`POST /auth/token/`, click **Authorize** and paste the `access` token."
+    ),
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,  # hide /api/schema/ from its own docs
+    "SCHEMA_PATH_PREFIX": r"/api/v1",  # tags and operation IDs ignore the prefix
+    "COMPONENT_SPLIT_REQUEST": True,  # separate request/response models
+    "SWAGGER_UI_DIST": "SIDECAR",
+    "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
+    "REDOC_DIST": "SIDECAR",
+    # Keep the token in Swagger UI after a page reload.
+    "SWAGGER_UI_SETTINGS": {"persistAuthorization": True},
+    "TAGS": [
+        {"name": "auth", "description": "Accounts and JWT tokens."},
+        {"name": "profile", "description": "The logged-in user's own data."},
+    ],
 }
 
 

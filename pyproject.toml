@@ -11,6 +11,7 @@ dependencies = [
     "django-environ>=0.14.0",
     "djangorestframework>=3.18.3",
     "djangorestframework-simplejwt>=5.5.1",
+    "drf-spectacular[sidecar]>=0.30.0",
     "psycopg[binary]>=3.3.9",
     "structlog>=26.1.0",
 ]
