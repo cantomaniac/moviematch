@@ -1,6 +1,9 @@
-from django.contrib import admin
+from typing import Any
 
-from apps.catalog.models import Genre, Movie, MovieAvailability, Provider
+from django.contrib import admin
+from django.http import HttpRequest
+
+from apps.catalog.models import Genre, Movie, MovieAvailability, Provider, SyncRun
 
 
 @admin.register(Genre)
@@ -46,3 +49,20 @@ class MovieAvailabilityAdmin(admin.ModelAdmin):
     search_fields = ("movie__title",)
     autocomplete_fields = ("movie", "provider")
     list_select_related = ("movie", "provider")
+
+
+@admin.register(SyncRun)
+class SyncRunAdmin(admin.ModelAdmin):
+    """Sync history. Runs are written by the sync tasks only, so it's read-only."""
+
+    list_display = ("started_at", "kind", "status", "duration", "stats")
+    list_filter = ("kind", "status")
+    date_hierarchy = "started_at"
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(
+        self, request: HttpRequest, obj: Any | None = None
+    ) -> bool:
+        return False

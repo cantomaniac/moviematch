@@ -4,6 +4,7 @@ TMDB is the source of truth: these tables are a local copy kept fresh by the
 sync tasks, so every row carries TMDB's own ID (`tmdb_id`) for upserts.
 """
 
+from datetime import timedelta
 from decimal import Decimal
 from typing import ClassVar
 
@@ -142,3 +143,88 @@ class MovieAvailability(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.movie} on {self.provider} ({self.country}, {self.kind})"
+
+
+class SyncKind(models.TextChoices):
+    GENRES = "genres", "Genres"
+    INITIAL = "initial", "Initial import"
+    CHANGES = "changes", "Changes"
+    PROVIDERS = "providers", "Providers"
+
+
+class SyncStatus(models.TextChoices):
+    RUNNING = "running", "Running"
+    SUCCESS = "success", "Success"
+    FAILED = "failed", "Failed"
+
+
+class SyncRun(models.Model):
+    """One TMDB import or refresh, kept as history for admins.
+
+    `sync_changes` also reads it: the newest successful `changes` run marks
+    where the next run's window starts.
+    """
+
+    Kind = SyncKind
+    Status = SyncStatus
+
+    kind = models.CharField(max_length=10, choices=SyncKind)
+    status = models.CharField(
+        max_length=10, choices=SyncStatus, default=SyncStatus.RUNNING
+    )
+    started_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    # Counts such as {"created": 12, "updated": 340, "failed": 1}.
+    stats = models.JSONField(default=dict, blank=True)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ("-started_at",)
+        get_latest_by = "started_at"
+        indexes: ClassVar[list[models.Index]] = [
+            # "Latest successful run of this kind".
+            models.Index(
+                fields=["kind", "status", "-started_at"],
+                name="catalog_syncrun_latest_idx",
+            ),
+        ]
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.CheckConstraint(
+                condition=models.Q(kind__in=SyncKind.values),
+                name="catalog_syncrun_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=SyncStatus.values),
+                name="catalog_syncrun_status_valid",
+            ),
+            # Running runs have no finish time; finished ones have one, and it
+            # can't be before the start. The explicit isnull=False matters: in
+            # SQL `NULL >= x` is NULL, and a CHECK that gives NULL passes.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(status=SyncStatus.RUNNING, finished_at__isnull=True)
+                    | (
+                        ~models.Q(status=SyncStatus.RUNNING)
+                        & models.Q(
+                            finished_at__isnull=False,
+                            finished_at__gte=models.F("started_at"),
+                        )
+                    )
+                ),
+                name="catalog_syncrun_finished_matches_status",
+                violation_error_message=(
+                    "finished_at must be empty while running and set (not before "
+                    "started_at) once finished."
+                ),
+            ),
+        ]
+
+    def __str__(self) -> str:
+        started = f"{self.started_at:%Y-%m-%d %H:%M}"
+        return f"{self.get_kind_display()} sync, {started} ({self.status})"
+
+    @property
+    def duration(self) -> timedelta | None:
+        if self.finished_at is None:
+            return None
+        return self.finished_at - self.started_at
