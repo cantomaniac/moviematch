@@ -37,3 +37,26 @@ def register_user(
             {"email": ["A user with this email address already exists."]}
         ) from exc
     return user
+
+
+PROFILE_FIELDS = ("display_name", "country")
+
+
+def update_profile(user: User, **changes: str) -> User:
+    """Change profile fields (only those given), with the model's validation.
+
+    Raises django.core.exceptions.ValidationError with field errors.
+    """
+    unknown = set(changes) - set(PROFILE_FIELDS)
+    if unknown:
+        raise ValueError(f"Not profile fields: {sorted(unknown)}")
+    if not changes:
+        return user
+
+    for field, value in changes.items():
+        setattr(user, field, value)
+    user.full_clean()  # normalises the country code ("pl" -> "PL")
+    # Write only the changed columns, so a parallel update of other fields
+    # (e.g. last_login) isn't overwritten with stale values.
+    user.save(update_fields=list(changes))
+    return user

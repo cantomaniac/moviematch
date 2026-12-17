@@ -14,6 +14,13 @@ class UserSerializer(serializers.ModelSerializer[User]):
         read_only_fields = fields
 
 
+class ProfileUpdateSerializer(serializers.Serializer[Any]):
+    """Fields a user may change on /me/. Email is not one of them."""
+
+    display_name = serializers.CharField(max_length=50, allow_blank=True)
+    country = serializers.CharField(max_length=2, allow_blank=True)
+
+
 class RegisterSerializer(serializers.Serializer[Any]):
     """Shape and format checks only; business rules live in register_user()."""
 

@@ -1,3 +1,5 @@
+from typing import cast
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
@@ -8,9 +10,16 @@ from rest_framework.views import APIView
 from apps.users import services
 from apps.users.api.serializers import (
     LogoutSerializer,
+    ProfileUpdateSerializer,
     RegisterSerializer,
     UserSerializer,
 )
+from apps.users.models import User
+
+
+def _current_user(request: Request) -> User:
+    # Views using this require IsAuthenticated, which rules out AnonymousUser.
+    return cast(User, request.user)
 
 
 class RegisterView(APIView):
@@ -30,6 +39,29 @@ class RegisterView(APIView):
                 serializers.as_serializer_error(exc)
             ) from exc
         return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
+
+
+class MeView(APIView):
+    """The logged-in user's own profile.
+
+    There's no user ID in the URL, so nobody can ask for someone else's.
+    Only GET and PATCH are defined, so DRF answers anything else with 405.
+    """
+
+    def get(self, request: Request) -> Response:
+        return Response(UserSerializer(_current_user(request)).data)
+
+    def patch(self, request: Request) -> Response:
+        serializer = ProfileUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        user = _current_user(request)
+        try:
+            services.update_profile(user, **serializer.validated_data)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(
+                serializers.as_serializer_error(exc)
+            ) from exc
+        return Response(UserSerializer(user).data)
 
 
 class LogoutView(APIView):
