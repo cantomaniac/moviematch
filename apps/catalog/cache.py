@@ -8,7 +8,8 @@ would let a request that arrives before the commit cache the *old* rows for
 another 24 hours.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from typing import Any
 
 from django.conf import settings
 from django.core.cache import cache
@@ -26,6 +27,15 @@ def providers_key(country: str) -> str:
 
 def movie_card_key(movie_id: int) -> str:
     return f"movie:{movie_id}:card"
+
+
+def remember(key: str, build: Callable[[], Any]) -> Any:
+    """The cached value for `key`; on a miss, build it and keep it for TTL.
+
+    Store plain data (lists and dicts), not querysets or serializers: it's
+    pickled into Redis and must still load after a deploy changes the code.
+    """
+    return cache.get_or_set(key, build, TTL)
 
 
 def list_keys() -> list[str]:

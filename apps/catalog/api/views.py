@@ -1,13 +1,16 @@
 from collections.abc import Sequence
 from typing import Any, ClassVar
 
+from django.conf import settings
 from django.db.models import QuerySet
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import filters, generics, serializers
 from rest_framework.request import Request
+from rest_framework.response import Response
 
+from apps.catalog import cache as catalog_cache
 from apps.catalog import selectors
 from apps.catalog.api.filters import MovieFilter
 from apps.catalog.api.serializers import (
@@ -19,6 +22,10 @@ from apps.catalog.api.serializers import (
 from apps.catalog.models import Genre, Movie, Provider
 from apps.core.openapi import error_responses
 from apps.core.pagination import PageNumber
+
+# Serialized rows. An alias because views that define list() hide the builtin
+# inside their class body.
+Rows = list[dict[str, Any]]
 
 
 class StableOrderingFilter(filters.OrderingFilter):
@@ -107,11 +114,19 @@ class MovieDetailView(generics.RetrieveAPIView[Movie]):
     )
 )
 class GenreListView(generics.ListAPIView[Genre]):
+    """Cached for 24h; genre syncs clear it (see apps/catalog/cache.py)."""
+
     serializer_class = GenreSerializer
     pagination_class = None  # about 20 genres; one response is simpler
 
     def get_queryset(self) -> QuerySet[Genre]:
         return selectors.genre_list()
+
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        return Response(catalog_cache.remember(catalog_cache.GENRES_KEY, self._build))
+
+    def _build(self) -> Rows:
+        return _plain(self.get_serializer(self.get_queryset(), many=True).data)
 
 
 class CountryQuerySerializer(serializers.Serializer[Any]):
@@ -142,13 +157,42 @@ class CountryQuerySerializer(serializers.Serializer[Any]):
     )
 )
 class ProviderListView(generics.ListAPIView[Provider]):
+    """Cached for 24h per supported country; syncs clear it.
+
+    Other countries aren't cached: we store no availability for them, so the
+    query is cheap (it finds nothing), and syncs only clear the keys of
+    supported countries, so a cached copy could outlive a settings change.
+    """
+
     serializer_class = ProviderSerializer
     pagination_class = None  # a few dozen per country
 
-    def get_queryset(self) -> QuerySet[Provider]:
+    def get_country(self) -> str:
         query = CountryQuerySerializer(data=self.request.query_params)
         query.is_valid(raise_exception=True)
         country = query.validated_data.get("country") or selectors.user_country(
             self.request.user
         )
-        return selectors.providers_in(country.upper())
+        return str(country).upper()
+
+    def get_queryset(self) -> QuerySet[Provider]:
+        return selectors.providers_in(self.get_country())
+
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        country = self.get_country()  # validates first: a bad value is a 400
+        if country not in settings.SUPPORTED_COUNTRIES:
+            return Response(self._build())
+        key = catalog_cache.providers_key(country)
+        return Response(catalog_cache.remember(key, self._build))
+
+    def _build(self) -> Rows:
+        return _plain(self.get_serializer(self.get_queryset(), many=True).data)
+
+
+def _plain(data: Any) -> Rows:
+    """Serializer output as plain dicts, safe to pickle into the cache.
+
+    `serializer.data` is a ReturnList that points back at its serializer
+    (and through it the request), which mustn't end up in Redis.
+    """
+    return [dict(item) for item in data]
