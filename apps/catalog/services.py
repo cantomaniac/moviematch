@@ -6,10 +6,12 @@ The TMDB client is passed in, so callers decide its lifetime and tests can
 fake TMDB.
 """
 
+import datetime
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -60,7 +62,7 @@ def _error_text(error: BaseException) -> str:
     return f"{type(error).__name__}: {error}"
 
 
-def start_run(kind: str, **stats: int) -> SyncRun:
+def start_run(kind: str, **stats: Any) -> SyncRun:
     return SyncRun.objects.create(kind=kind, stats=SyncStats().as_dict() | stats)
 
 
@@ -112,6 +114,14 @@ def record_batch(run_id: int, stats: SyncStats, error: str = "") -> None:
         run.error = error  # the first failure explains the rest
     _finish_if_complete(run)
     run.save()
+
+
+@transaction.atomic
+def add_run_stats(run_id: int, **stats: Any) -> None:
+    """Merge extra figures into a run's stats (locked, like record_batch)."""
+    run = SyncRun.objects.select_for_update().get(pk=run_id)
+    run.stats |= stats
+    run.save(update_fields=["stats"])
 
 
 @transaction.atomic
@@ -342,3 +352,77 @@ def discover_popular_ids(
             break
     if batch:
         yield batch
+
+
+# Nightly changes
+
+# TMDB's /movie/changes accepts at most 14 days per request.
+CHANGES_WINDOW_DAYS = 14
+# How many IDs to look up in our catalog per query.
+_LOOKUP_CHUNK = 1000
+
+
+def changes_since() -> datetime.date:
+    """First day the next changes sync must cover.
+
+    The day the last *successful* changes sync or import started: an import
+    refreshes everything it touches, so it is as good a starting point. A
+    failed run doesn't count, so the next run covers its window again. With
+    no successful run at all, look back one day.
+    """
+    last = (
+        SyncRun.objects.filter(
+            kind__in=[SyncRun.Kind.CHANGES, SyncRun.Kind.INITIAL],
+            status=SyncRun.Status.SUCCESS,
+        )
+        .order_by("-started_at")
+        .first()
+    )
+    if last is None:
+        return timezone.localdate() - datetime.timedelta(days=1)
+    return timezone.localtime(last.started_at).date()
+
+
+def date_windows(
+    start: datetime.date, end: datetime.date, days: int = CHANGES_WINDOW_DAYS
+) -> Iterator[tuple[datetime.date, datetime.date]]:
+    """Split start..end into back-to-back windows of at most `days` days.
+
+    Both ends of a window count, as in TMDB's API: 1-14 Dec is 14 days.
+    """
+    while start <= end:
+        window_end = min(start + datetime.timedelta(days=days - 1), end)
+        yield start, window_end
+        start = window_end + datetime.timedelta(days=1)
+
+
+def changed_movie_ids(
+    tmdb: TMDBClient, start: datetime.date, end: datetime.date
+) -> set[int]:
+    """IDs of every movie TMDB reports as changed between start and end."""
+    changed: set[int] = set()
+    for window_start, window_end in date_windows(start, end):
+        page_number = 1
+        while True:
+            page = tmdb.changes(window_start, window_end, page=page_number)
+            changed.update(page.results)
+            if not page.has_next:
+                break
+            page_number += 1
+    return changed
+
+
+def in_catalog(tmdb_ids: Iterable[int]) -> list[int]:
+    """The given IDs that are in our catalog, sorted.
+
+    TMDB reports thousands of changes a day, mostly for movies we never
+    imported; we only refresh ours (new movies come in via imports).
+    """
+    ids = sorted(tmdb_ids)
+    found: list[int] = []
+    for i in range(0, len(ids), _LOOKUP_CHUNK):
+        chunk = ids[i : i + _LOOKUP_CHUNK]
+        found += Movie.objects.filter(tmdb_id__in=chunk).values_list(
+            "tmdb_id", flat=True
+        )
+    return sorted(found)

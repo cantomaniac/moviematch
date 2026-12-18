@@ -193,18 +193,6 @@ def test_batch_task_that_gives_up_is_counted_as_failed(tmdb_api):
 
 
 @pytest.fixture
-def run_batches_now(monkeypatch):
-    """Run queued batches immediately, as a worker would (only faster)."""
-
-    def delay(tmdb_ids, run_id=None):
-        return tasks.refresh_movie_batch.apply(
-            args=[tmdb_ids], kwargs={"run_id": run_id}
-        )
-
-    monkeypatch.setattr(tasks.refresh_movie_batch, "delay", delay)
-
-
-@pytest.fixture
 def fake_tmdb(tmdb_api, tmdb_json, inception):
     tmdb_api.get("/genre/movie/list").respond(json=tmdb_json("genres"))
     tmdb_api.get("/watch/providers/movie").respond(json=tmdb_json("providers_pl"))

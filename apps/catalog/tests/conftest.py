@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 import respx
 
+from apps.catalog import tasks
 from apps.catalog.tmdb import TMDBClient
 
 FIXTURES = Path(__file__).parent / "fixtures" / "tmdb"
@@ -43,3 +44,15 @@ def sleeps() -> list[float]:
 def tmdb(sleeps: list[float]) -> Iterator[TMDBClient]:
     with TMDBClient("test-token", base_url=TMDB_URL, sleep=sleeps.append) as client:
         yield client
+
+
+@pytest.fixture
+def run_batches_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run queued refresh_movie_batch tasks at once, as a worker would."""
+
+    def delay(tmdb_ids: list[int], run_id: int | None = None) -> Any:
+        return tasks.refresh_movie_batch.apply(
+            args=[tmdb_ids], kwargs={"run_id": run_id}
+        )
+
+    monkeypatch.setattr(tasks.refresh_movie_batch, "delay", delay)

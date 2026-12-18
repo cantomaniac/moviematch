@@ -73,18 +73,6 @@ def small_batches(monkeypatch):
     monkeypatch.setattr(tasks, "BATCH_SIZE", 4)
 
 
-@pytest.fixture
-def run_batches_now(monkeypatch):
-    """Run queued batches immediately, as a worker would."""
-
-    def delay(tmdb_ids, run_id=None):
-        return tasks.refresh_movie_batch.apply(
-            args=[tmdb_ids], kwargs={"run_id": run_id}
-        )
-
-    monkeypatch.setattr(tasks.refresh_movie_batch, "delay", delay)
-
-
 def catalog_snapshot():
     """Everything the import writes, by natural keys (not PKs or timestamps:
     availability rows are deleted and re-inserted, so their PKs change)."""

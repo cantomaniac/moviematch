@@ -7,10 +7,12 @@ batches: everything is an upsert, so running a batch again is safe. A wrong
 token (TMDBAuthError) is not retried: it needs a person to fix the config.
 """
 
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from celery import Task, shared_task
 from django.db import OperationalError
+from django.utils import timezone
 
 from apps.catalog import services
 from apps.catalog.models import SyncRun
@@ -95,15 +97,62 @@ def import_initial(pages: int) -> dict[str, int]:
         services.sync_genres(tmdb)
         services.sync_providers(tmdb)
         run = services.start_run(SyncRun.Kind.INITIAL, pages=pages)
-        batches = movies = 0
-        try:
-            for batch in services.discover_popular_ids(tmdb, pages, BATCH_SIZE):
-                refresh_movie_batch.delay(batch, run_id=run.pk)
-                batches += 1
-                movies += len(batch)
-        except Exception as error:
-            # Batches already queued still report; the run stays failed.
-            services.fail_run(run.pk, error)
-            raise
-    services.set_batch_total(run.pk, batches)
+        batches, movies = _queue_batches(
+            run, lambda: services.discover_popular_ids(tmdb, pages, BATCH_SIZE)
+        )
     return {"run_id": run.pk, "pages": pages, "batches": batches, "movies": movies}
+
+
+@shared_task(name="catalog.sync_changes", **_retry_when_tmdb_is_down)
+def sync_changes() -> dict[str, Any]:
+    """Refresh catalog movies TMDB changed since the last successful sync.
+
+    Runs nightly (Beat, 03:00 UTC). Only movies already in our catalog are
+    refreshed; TMDB reports ~10,000 changes a day, most for movies we never
+    imported. The window starts where the last successful sync started, so
+    a missed or failed night is covered by the next one.
+    """
+    start = services.changes_since()
+    end = timezone.localdate()
+    run = services.start_run(
+        SyncRun.Kind.CHANGES, start_date=start.isoformat(), end_date=end.isoformat()
+    )
+    with TMDBClient() as tmdb:
+        changed: set[int] = set()
+
+        def batches() -> Iterator[list[int]]:
+            changed.update(services.changed_movie_ids(tmdb, start, end))
+            ids = services.in_catalog(changed)
+            services.add_run_stats(run.pk, changed=len(changed), in_catalog=len(ids))
+            for i in range(0, len(ids), BATCH_SIZE):
+                yield ids[i : i + BATCH_SIZE]
+
+        batch_count, movies = _queue_batches(run, batches)
+    return {
+        "run_id": run.pk,
+        "window": f"{start}..{end}",
+        "changed": len(changed),
+        "in_catalog": movies,
+        "batches": batch_count,
+    }
+
+
+def _queue_batches(
+    run: SyncRun, batches: Callable[[], Iterable[list[int]]]
+) -> tuple[int, int]:
+    """Queue a refresh_movie_batch per batch, all reporting to `run`.
+
+    Returns (batches, movies). If producing the batches fails, the run is
+    marked failed; batches already queued still report but can't revive it.
+    """
+    count = movies = 0
+    try:
+        for batch in batches():
+            refresh_movie_batch.delay(batch, run_id=run.pk)
+            count += 1
+            movies += len(batch)
+    except Exception as error:
+        services.fail_run(run.pk, error)
+        raise
+    services.set_batch_total(run.pk, count)
+    return count, movies

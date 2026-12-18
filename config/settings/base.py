@@ -9,6 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import environ
+from celery.schedules import crontab
 
 from apps.core.logging import build_logging_config, configure_structlog
 
@@ -271,6 +272,25 @@ SUPPORTED_COUNTRIES = env.list(
 
 # TMDB work runs on its own queue so a long import never delays user-facing tasks.
 CELERY_TASK_ROUTES = {"catalog.*": {"queue": "sync"}}
+
+# Periodic tasks (UTC). Beat copies these into django-celery-beat's tables on
+# start, so they also show up (and can be paused) in the admin under
+# "Periodic tasks". Genres and providers go first, so the nightly sync can
+# link to anything new.
+CELERY_BEAT_SCHEDULE = {
+    "catalog-sync-genres": {
+        "task": "catalog.sync_genres",
+        "schedule": crontab(minute=0, hour=2, day_of_week="sunday"),
+    },
+    "catalog-sync-providers": {
+        "task": "catalog.sync_providers",
+        "schedule": crontab(minute=15, hour=2, day_of_week="sunday"),
+    },
+    "catalog-sync-changes": {
+        "task": "catalog.sync_changes",
+        "schedule": crontab(minute=0, hour=3),
+    },
+}
 
 
 # Logging
