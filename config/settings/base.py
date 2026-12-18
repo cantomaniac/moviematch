@@ -212,6 +212,10 @@ SPECTACULAR_SETTINGS = {
                 "Streaming availability data provided by JustWatch."
             ),
         },
+        {
+            "name": "picking",
+            "description": "Answer the questionnaire, get a deck, swipe.",
+        },
     ],
 }
 
