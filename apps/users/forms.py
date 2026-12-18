@@ -18,4 +18,4 @@ class UserAdminCreationForm(AdminUserCreationForm):
 class UserAdminChangeForm(UserChangeForm):
     class Meta:
         model = User
-        fields = ("email", "display_name", "country")
+        fields = ("email", "display_name", "country", "streaming_services")

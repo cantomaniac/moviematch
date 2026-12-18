@@ -14,10 +14,13 @@ class UserAdmin(DjangoUserAdmin):
     list_filter = ("is_staff", "is_superuser", "is_active", "groups")
     search_fields = ("email", "display_name")
     ordering = ("email",)
+    # Django's UserAdmin sets filter_horizontal for groups and permissions;
+    # ~500 providers need the same searchable two-box picker.
+    filter_horizontal = ("groups", "user_permissions", "streaming_services")
 
     fieldsets = (
         (None, {"fields": ("email", "password")}),
-        ("Profile", {"fields": ("display_name", "country")}),
+        ("Profile", {"fields": ("display_name", "country", "streaming_services")}),
         (
             "Permissions",
             {

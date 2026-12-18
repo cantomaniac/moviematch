@@ -10,11 +10,13 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from apps.core.openapi import VALIDATION_ERROR_EXAMPLE, error_responses
-from apps.users import services
+from apps.users import selectors, services
 from apps.users.api.serializers import (
     LogoutSerializer,
     ProfileUpdateSerializer,
     RegisterSerializer,
+    StreamingServicesSerializer,
+    StreamingServicesUpdateSerializer,
     UserSerializer,
 )
 from apps.users.models import User
@@ -101,6 +103,50 @@ class MeView(APIView):
                 serializers.as_serializer_error(exc)
             ) from exc
         return Response(UserSerializer(user).data)
+
+
+class MyServicesView(APIView):
+    """The streaming services the logged-in user can watch on."""
+
+    @extend_schema(
+        tags=["profile"],
+        summary="Get my streaming services",
+        responses={200: StreamingServicesSerializer, **error_responses(401)},
+    )
+    def get(self, request: Request) -> Response:
+        providers = selectors.streaming_services(_current_user(request))
+        return Response(StreamingServicesSerializer({"providers": providers}).data)
+
+    @extend_schema(
+        tags=["profile"],
+        summary="Replace my streaming services",
+        description=(
+            "Send the **whole** list: services you leave out are removed, and "
+            "`[]` clears it. Duplicates are ignored. Get IDs from GET /providers/."
+        ),
+        request=StreamingServicesUpdateSerializer,
+        responses={200: StreamingServicesSerializer, **error_responses(400, 401)},
+        examples=[
+            OpenApiExample(
+                "Netflix and Disney Plus",
+                request_only=True,
+                value={"provider_ids": [1, 16]},
+            ),
+            VALIDATION_ERROR_EXAMPLE,
+        ],
+    )
+    def put(self, request: Request) -> Response:
+        serializer = StreamingServicesUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            providers = services.set_streaming_services(
+                _current_user(request), serializer.validated_data["provider_ids"]
+            )
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(
+                serializers.as_serializer_error(exc)
+            ) from exc
+        return Response(StreamingServicesSerializer({"providers": providers}).data)
 
 
 @extend_schema(

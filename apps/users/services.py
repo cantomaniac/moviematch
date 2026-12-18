@@ -4,7 +4,10 @@ from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 
+from apps.catalog.models import Provider
 from apps.users.models import User
+
+MAX_STREAMING_SERVICES = 50  # more than anyone has; stops absurd requests
 
 
 def register_user(
@@ -60,3 +63,31 @@ def update_profile(user: User, **changes: str) -> User:
     # (e.g. last_login) isn't overwritten with stale values.
     user.save(update_fields=list(changes))
     return user
+
+
+def set_streaming_services(user: User, provider_ids: list[int]) -> list[Provider]:
+    """Replace the user's services with exactly these providers.
+
+    The whole set is sent every time (PUT), so the client never has to work
+    out what to add or remove. Duplicates are ignored; an empty list clears it.
+    Every ID must exist. They aren't checked against the user's country:
+    deck filters combine country and services, so a service that isn't
+    offered there just matches nothing, and changing country keeps the list.
+
+    Raises django.core.exceptions.ValidationError with field errors.
+    """
+    wanted = set(provider_ids)
+    if len(wanted) > MAX_STREAMING_SERVICES:
+        raise ValidationError(
+            {"provider_ids": [f"Choose at most {MAX_STREAMING_SERVICES} services."]}
+        )
+    providers = list(Provider.objects.filter(pk__in=wanted))
+    unknown = wanted - {provider.pk for provider in providers}
+    if unknown:
+        raise ValidationError(
+            {"provider_ids": [f"Unknown provider IDs: {sorted(unknown)}."]}
+        )
+
+    with transaction.atomic():
+        user.streaming_services.set(providers)
+    return sorted(providers, key=lambda p: (p.display_priority, p.name))

@@ -27,6 +27,12 @@ class User(AbstractUser):
         validators=[country_code_validator],
         help_text="ISO 3166-1 alpha-2 code, for example PL.",
     )
+    streaming_services = models.ManyToManyField(
+        "catalog.Provider",
+        blank=True,
+        related_name="subscribers",
+        help_text="Services the user can watch on; decks can be limited to them.",
+    )
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS: ClassVar[list[str]] = []
