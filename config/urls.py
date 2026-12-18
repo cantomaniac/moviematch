@@ -26,6 +26,7 @@ from drf_spectacular.views import (
 # Every API route lives under /api/v1/; a future v2 can sit next to it.
 api_v1_patterns = [
     path("", include("apps.users.api.urls")),
+    path("", include("apps.catalog.api.urls")),
 ]
 
 urlpatterns = [

@@ -44,6 +44,7 @@ INSTALLED_APPS = [
     "rest_framework_simplejwt.token_blacklist",
     "drf_spectacular",
     "drf_spectacular_sidecar",  # Swagger UI / ReDoc files served locally, no CDN
+    "django_filters",
     # Local apps
     "apps.core",
     "apps.users",
@@ -202,6 +203,14 @@ SPECTACULAR_SETTINGS = {
     "TAGS": [
         {"name": "auth", "description": "Accounts and JWT tokens."},
         {"name": "profile", "description": "The logged-in user's own data."},
+        {
+            "name": "catalog",
+            "description": (
+                "Movies copied from TMDB, with where to watch them. This product "
+                "uses the TMDB API but is not endorsed or certified by TMDB. "
+                "Streaming availability data provided by JustWatch."
+            ),
+        },
     ],
 }
 
@@ -269,6 +278,8 @@ TMDB_BASE_URL = "https://api.themoviedb.org/3"
 SUPPORTED_COUNTRIES = env.list(
     "SUPPORTED_COUNTRIES", default=["PL", "US", "GB", "DE", "UA"]
 )
+# Used for "where to watch" when a user hasn't set a country in their profile.
+DEFAULT_COUNTRY = env("DEFAULT_COUNTRY", default="PL")
 
 # TMDB work runs on its own queue so a long import never delays user-facing tasks.
 CELERY_TASK_ROUTES = {"catalog.*": {"queue": "sync"}}
