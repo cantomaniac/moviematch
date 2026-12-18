@@ -6,7 +6,7 @@ The TMDB client is passed in, so callers decide its lifetime and tests can
 fake TMDB.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 
@@ -41,55 +41,66 @@ class SyncStats:
         return asdict(self)
 
 
-def _upsert_genres(genres: Iterable[TMDBGenre]) -> SyncStats:
+# Genres and providers are shared by thousands of movies, and movie batches
+# run in parallel. Two rules keep those transactions from deadlocking:
+#
+# 1. Movie syncs only *insert missing* rows (only_new=True, ON CONFLICT DO
+#    NOTHING), which doesn't lock existing rows. Updating them (DO UPDATE)
+#    would lock e.g. Netflix until the movie's transaction ends, so batches
+#    would wait on each other, or deadlock when two lock A-then-B / B-then-A.
+#    Names, logos and ranks are refreshed by sync_genres / sync_providers.
+# 2. Rows are always written sorted by tmdb_id, so when two transactions do
+#    insert the same new row they take locks in the same order.
+
+
+def _save_genres(genres: Iterable[TMDBGenre], *, only_new: bool) -> SyncStats:
     by_id = {g.id: g for g in genres}
     existing = set(
         Genre.objects.filter(tmdb_id__in=by_id).values_list("tmdb_id", flat=True)
     )
-    Genre.objects.bulk_create(
-        [Genre(tmdb_id=g.id, name=g.name) for g in by_id.values()],
-        update_conflicts=True,
-        unique_fields=["tmdb_id"],
-        update_fields=["name", "updated_at"],
-    )
-    return SyncStats(created=len(by_id.keys() - existing), updated=len(existing))
+    rows = [Genre(tmdb_id=g.id, name=g.name) for _, g in sorted(by_id.items())]
+    if only_new:
+        Genre.objects.bulk_create(rows, ignore_conflicts=True)
+    else:
+        Genre.objects.bulk_create(
+            rows,
+            update_conflicts=True,
+            unique_fields=["tmdb_id"],
+            update_fields=["name", "updated_at"],
+        )
+    new = len(by_id.keys() - existing)
+    return SyncStats(created=new, updated=0 if only_new else len(existing))
 
 
-def _upsert_providers(
-    providers: Iterable[TMDBProvider], *, update_priority: bool = False
-) -> SyncStats:
-    """Add providers and keep names and logos fresh.
-
-    Movie syncs leave display_priority alone on update (update_priority=False):
-    the per-movie lists only carry TMDB's global priority, while
-    `sync_providers` computes a better one from the per-country lists.
-    """
+def _save_providers(providers: Iterable[TMDBProvider], *, only_new: bool) -> SyncStats:
     by_id = {p.id: p for p in providers}
     existing = set(
         Provider.objects.filter(tmdb_id__in=by_id).values_list("tmdb_id", flat=True)
     )
-    update_fields = ["name", "logo_path", "updated_at"]
-    if update_priority:
-        update_fields.append("display_priority")
-    Provider.objects.bulk_create(
-        [
-            Provider(
-                tmdb_id=p.id,
-                name=p.name,
-                logo_path=p.logo_path,
-                display_priority=p.display_priority,
-            )
-            for p in by_id.values()
-        ],
-        update_conflicts=True,
-        unique_fields=["tmdb_id"],
-        update_fields=update_fields,
-    )
-    return SyncStats(created=len(by_id.keys() - existing), updated=len(existing))
+    rows = [
+        Provider(
+            tmdb_id=p.id,
+            name=p.name,
+            logo_path=p.logo_path,
+            display_priority=p.display_priority,
+        )
+        for _, p in sorted(by_id.items())
+    ]
+    if only_new:
+        Provider.objects.bulk_create(rows, ignore_conflicts=True)
+    else:
+        Provider.objects.bulk_create(
+            rows,
+            update_conflicts=True,
+            unique_fields=["tmdb_id"],
+            update_fields=["name", "logo_path", "display_priority", "updated_at"],
+        )
+    new = len(by_id.keys() - existing)
+    return SyncStats(created=new, updated=0 if only_new else len(existing))
 
 
 def sync_genres(tmdb: TMDBClient) -> SyncStats:
-    stats = _upsert_genres(tmdb.genres())
+    stats = _save_genres(tmdb.genres(), only_new=False)
     logger.info("tmdb_genres_synced", **stats.as_dict())
     return stats
 
@@ -112,7 +123,7 @@ def sync_providers(
             current = best.get(provider.id)
             if current is None or provider.display_priority < current.display_priority:
                 best[provider.id] = provider
-    stats = _upsert_providers(best.values(), update_priority=True)
+    stats = _save_providers(best.values(), only_new=False)
     logger.info("tmdb_providers_synced", countries=countries, **stats.as_dict())
     return stats
 
@@ -148,8 +159,9 @@ def upsert_movie(data: TMDBMovie, countries: Iterable[str]) -> bool:
         },
     )
 
-    if data.genres:
-        _upsert_genres(data.genres)
+    # Genres and providers TMDB added since the last list sync; see the
+    # locking note above _save_genres.
+    _save_genres(data.genres, only_new=True)
     movie.genres.set(Genre.objects.filter(tmdb_id__in=[g.id for g in data.genres]))
 
     wanted = [
@@ -157,7 +169,7 @@ def upsert_movie(data: TMDBMovie, countries: Iterable[str]) -> bool:
         for country in countries
         for item in data.availability.get(country, ())
     ]
-    _upsert_providers(item.provider for _, item in wanted)
+    _save_providers((item.provider for _, item in wanted), only_new=True)
     provider_pks = dict(
         Provider.objects.filter(
             tmdb_id__in={item.provider.id for _, item in wanted}
@@ -202,3 +214,36 @@ def refresh_movies(
         else:
             stats.updated += 1
     return stats
+
+
+# TMDB's discover endpoint refuses pages above 500.
+MAX_DISCOVER_PAGES = 500
+
+
+def discover_popular_ids(
+    tmdb: TMDBClient, pages: int, batch_size: int
+) -> Iterator[list[int]]:
+    """Yield the IDs of TMDB's most popular movies, `batch_size` at a time.
+
+    Popularity changes while we page through the list, so a movie can move
+    from page 3 to page 4 and show up twice; each ID is yielded only once.
+    Stops early when TMDB has fewer pages than asked for.
+    """
+    if not 1 <= pages <= MAX_DISCOVER_PAGES:
+        raise ValueError(f"pages must be between 1 and {MAX_DISCOVER_PAGES}.")
+    seen: set[int] = set()
+    batch: list[int] = []
+    for page_number in range(1, pages + 1):
+        page = tmdb.discover_movies(page=page_number)
+        for movie in page.results:
+            if movie.id in seen:
+                continue
+            seen.add(movie.id)
+            batch.append(movie.id)
+            if len(batch) == batch_size:
+                yield batch
+                batch = []
+        if not page.has_next:
+            break
+    if batch:
+        yield batch

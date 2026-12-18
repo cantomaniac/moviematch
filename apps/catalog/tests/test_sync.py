@@ -4,6 +4,8 @@ from decimal import Decimal
 
 import httpx
 import pytest
+from django.db import OperationalError, connection
+from django.test.utils import CaptureQueriesContext
 
 from apps.catalog import services, tasks
 from apps.catalog.models import Genre, Movie, MovieAvailability, Provider
@@ -122,14 +124,57 @@ def test_upsert_movie_replaces_changed_data(inception):
     assert Provider.objects.filter(name="Netflix").exists()  # provider itself stays
 
 
-def test_upsert_movie_keeps_provider_priority_from_provider_sync(inception):
+def test_upsert_movie_leaves_existing_genres_and_providers_alone(inception):
+    # Updating shared rows from parallel movie batches caused deadlocks, so a
+    # movie sync only adds missing ones; the list syncs keep them fresh.
     make_provider("Old name", tmdb_id=8, display_priority=1)
+    Genre.objects.create(tmdb_id=28, name="Old action")
 
     services.upsert_movie(TMDBMovie.from_api(inception), ["PL"])
 
     netflix = Provider.objects.get(tmdb_id=8)
-    assert netflix.name == "Netflix"  # names and logos follow TMDB
-    assert netflix.display_priority == 1  # per-country priority isn't overwritten
+    assert (netflix.name, netflix.display_priority) == ("Old name", 1)
+    assert Genre.objects.get(tmdb_id=28).name == "Old action"
+    # ...but the movie is still linked to them, and missing ones were added.
+    movie = Movie.objects.get()
+    assert movie.availability.filter(provider=netflix).exists()
+    assert Genre.objects.filter(tmdb_id=878).exists()
+
+
+def shared_row_inserts(inception):
+    """The SQL upsert_movie sends to insert genres and providers."""
+    with CaptureQueriesContext(connection) as queries:
+        services.upsert_movie(TMDBMovie.from_api(inception), ["PL"])
+    tables = ('INSERT INTO "catalog_genre"', 'INSERT INTO "catalog_provider"')
+    return [q["sql"] for q in queries.captured_queries if q["sql"].startswith(tables)]
+
+
+def test_upsert_movie_does_not_lock_shared_rows(inception):
+    """Regression test for the import deadlock: no ON CONFLICT DO UPDATE."""
+    inserts = shared_row_inserts(inception)
+
+    assert len(inserts) == 2
+    assert all("ON CONFLICT DO NOTHING" in sql for sql in inserts)
+
+
+def test_shared_rows_are_inserted_in_id_order(inception, monkeypatch):
+    """Same lock order in every transaction, so concurrent inserts can't deadlock."""
+    inserted = {}
+    for model in (Genre, Provider):
+        original = model.objects.bulk_create
+
+        def record(rows, *args, _model=model, _original=original, **kwargs):
+            inserted[_model] = [row.tmdb_id for row in rows]
+            return _original(rows, *args, **kwargs)
+
+        monkeypatch.setattr(model.objects, "bulk_create", record)
+    # TMDB lists Netflix (8) before Apple TV (2), Science Fiction (878) last.
+    inception["genres"].reverse()
+
+    services.upsert_movie(TMDBMovie.from_api(inception), ["PL"])
+
+    assert inserted[Provider] == [2, 8]
+    assert inserted[Genre] == [28, 878]
 
 
 def test_upsert_movie_clamps_out_of_range_votes(inception):
@@ -198,12 +243,6 @@ def test_stats_add_up():
 # Celery tasks
 
 
-@pytest.fixture
-def tmdb_settings(settings):
-    settings.TMDB_API_TOKEN = "test-token"
-    settings.SUPPORTED_COUNTRIES = ["PL"]
-
-
 @pytest.mark.usefixtures("tmdb_settings")
 def test_refresh_movie_batch_task(tmdb_api, inception):
     tmdb_api.get("/movie/27205").respond(json=inception)
@@ -227,8 +266,8 @@ ALL_TASKS = [tasks.sync_genres, tasks.sync_providers, tasks.refresh_movie_batch]
 
 
 @pytest.mark.parametrize("task", ALL_TASKS)
-def test_tasks_retry_later_when_tmdb_is_down(task):
-    assert task.autoretry_for == (TMDBUnavailable,)
+def test_tasks_retry_later_when_tmdb_or_the_database_fails(task):
+    assert task.autoretry_for == (TMDBUnavailable, OperationalError)
     assert task.max_retries == 3
 
 

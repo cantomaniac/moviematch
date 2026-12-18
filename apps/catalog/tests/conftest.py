@@ -26,6 +26,14 @@ def tmdb_api() -> Iterator[respx.MockRouter]:
 
 
 @pytest.fixture
+def tmdb_settings(settings: Any) -> None:
+    """For code that builds its own TMDBClient from settings (tasks, commands)."""
+    settings.TMDB_API_TOKEN = "test-token"
+    settings.TMDB_BASE_URL = TMDB_URL
+    settings.SUPPORTED_COUNTRIES = ["PL"]
+
+
+@pytest.fixture
 def sleeps() -> list[float]:
     """Waits the client asked for between retries (no real sleeping in tests)."""
     return []
