@@ -18,6 +18,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from apps.catalog import cache as catalog_cache
 from apps.catalog.models import Genre, Movie, MovieAvailability, Provider, SyncRun
 from apps.catalog.tmdb import TMDBClient, TMDBNotFound, TMDBResponseError
 from apps.catalog.tmdb.schemas import TMDBGenre, TMDBMovie, TMDBProvider
@@ -70,6 +71,8 @@ def _finish(run: SyncRun, error: str = "") -> None:
     run.status = SyncRun.Status.FAILED if error or run.error else SyncRun.Status.SUCCESS
     run.error = run.error or error
     run.finished_at = timezone.now()
+    # Failed runs too: whatever they managed to write is already committed.
+    catalog_cache.forget_lists()
 
 
 @contextmanager
@@ -288,6 +291,8 @@ def upsert_movie(data: TMDBMovie, countries: Iterable[str]) -> bool:
         MovieAvailability(movie=movie, provider_id=provider, country=country, kind=kind)
         for provider, country, kind in rows
     )
+    if not created:  # a new movie has no cached card yet
+        catalog_cache.forget_movies([movie.pk])
     return created
 
 
