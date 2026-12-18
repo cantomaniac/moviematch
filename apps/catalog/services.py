@@ -7,6 +7,7 @@ fake TMDB.
 """
 
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 
@@ -15,7 +16,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from apps.catalog.models import Genre, Movie, MovieAvailability, Provider
+from apps.catalog.models import Genre, Movie, MovieAvailability, Provider, SyncRun
 from apps.catalog.tmdb import TMDBClient, TMDBNotFound, TMDBResponseError
 from apps.catalog.tmdb.schemas import TMDBGenre, TMDBMovie, TMDBProvider
 
@@ -39,6 +40,95 @@ class SyncStats:
 
     def as_dict(self) -> dict[str, int]:
         return asdict(self)
+
+
+# Sync run tracking
+#
+# Every sync writes a SyncRun: admins see the history, and Day 6's nightly
+# sync starts from the last successful run. Two shapes:
+#
+# - Synchronous work (genres, providers, an --inline import): `track_sync`
+#   wraps it, ending the run as success, or failed with the error.
+# - Fanned-out work (import_initial queues batches that finish later):
+#   `start_run` opens it, every batch calls `record_batch`, the dispatcher
+#   calls `set_batch_total` once all are queued, and whichever comes last
+#   closes the run. A batch can finish before the total is known, so both
+#   functions check for completion.
+
+
+def _error_text(error: BaseException) -> str:
+    return f"{type(error).__name__}: {error}"
+
+
+def start_run(kind: str, **stats: int) -> SyncRun:
+    return SyncRun.objects.create(kind=kind, stats=SyncStats().as_dict() | stats)
+
+
+def _finish(run: SyncRun, error: str = "") -> None:
+    run.status = SyncRun.Status.FAILED if error or run.error else SyncRun.Status.SUCCESS
+    run.error = run.error or error
+    run.finished_at = timezone.now()
+
+
+@contextmanager
+def track_sync(kind: str) -> Iterator[SyncRun]:
+    """Record the wrapped work as one SyncRun; put its counts in run.stats.
+
+        with track_sync(SyncRun.Kind.GENRES) as run:
+            run.stats = sync_something().as_dict()
+
+    The error is saved and re-raised, so Celery still retries or fails the task.
+    """
+    run = start_run(kind)
+    try:
+        yield run
+    except BaseException as error:
+        _finish(run, _error_text(error))
+        run.save()
+        logger.warning("sync_run_failed", run_id=run.pk, kind=kind, error=run.error)
+        raise
+    _finish(run)
+    run.save()
+    logger.info("sync_run_finished", run_id=run.pk, kind=kind, **run.stats)
+
+
+def _finish_if_complete(run: SyncRun) -> None:
+    total = run.stats.get("batches")
+    done = run.stats.get("batches_done", 0)
+    if run.status == SyncRun.Status.RUNNING and total is not None and done >= total:
+        _finish(run)
+        logger.info("sync_run_finished", run_id=run.pk, kind=run.kind, **run.stats)
+
+
+@transaction.atomic
+def record_batch(run_id: int, stats: SyncStats, error: str = "") -> None:
+    """Add one finished batch to its run (error: the batch gave up entirely)."""
+    # Locked so two batches finishing at once don't overwrite each other.
+    run = SyncRun.objects.select_for_update().get(pk=run_id)
+    for key, value in stats.as_dict().items():
+        run.stats[key] = run.stats.get(key, 0) + value
+    run.stats["batches_done"] = run.stats.get("batches_done", 0) + 1
+    if error and not run.error:
+        run.error = error  # the first failure explains the rest
+    _finish_if_complete(run)
+    run.save()
+
+
+@transaction.atomic
+def set_batch_total(run_id: int, total: int) -> None:
+    run = SyncRun.objects.select_for_update().get(pk=run_id)
+    run.stats["batches"] = total
+    _finish_if_complete(run)
+    run.save()
+
+
+def fail_run(run_id: int, error: BaseException) -> None:
+    """Close a fanned-out run whose dispatcher crashed before queueing all."""
+    with transaction.atomic():
+        run = SyncRun.objects.select_for_update().get(pk=run_id)
+        if run.status == SyncRun.Status.RUNNING:
+            _finish(run, _error_text(error))
+            run.save()
 
 
 # Genres and providers are shared by thousands of movies, and movie batches
@@ -100,8 +190,9 @@ def _save_providers(providers: Iterable[TMDBProvider], *, only_new: bool) -> Syn
 
 
 def sync_genres(tmdb: TMDBClient) -> SyncStats:
-    stats = _save_genres(tmdb.genres(), only_new=False)
-    logger.info("tmdb_genres_synced", **stats.as_dict())
+    with track_sync(SyncRun.Kind.GENRES) as run:
+        stats = _save_genres(tmdb.genres(), only_new=False)
+        run.stats = stats.as_dict()
     return stats
 
 
@@ -117,14 +208,18 @@ def sync_providers(
     countries = list(
         countries if countries is not None else settings.SUPPORTED_COUNTRIES
     )
-    best: dict[int, TMDBProvider] = {}
-    for country in countries:
-        for provider in tmdb.providers(country).providers:
-            current = best.get(provider.id)
-            if current is None or provider.display_priority < current.display_priority:
-                best[provider.id] = provider
-    stats = _save_providers(best.values(), only_new=False)
-    logger.info("tmdb_providers_synced", countries=countries, **stats.as_dict())
+    with track_sync(SyncRun.Kind.PROVIDERS) as run:
+        best: dict[int, TMDBProvider] = {}
+        for country in countries:
+            for provider in tmdb.providers(country).providers:
+                current = best.get(provider.id)
+                if (
+                    current is None
+                    or provider.display_priority < current.display_priority
+                ):
+                    best[provider.id] = provider
+        stats = _save_providers(best.values(), only_new=False)
+        run.stats = stats.as_dict() | {"countries": len(countries)}
     return stats
 
 

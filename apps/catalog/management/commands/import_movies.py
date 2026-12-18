@@ -14,6 +14,7 @@ from typing import Any
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.catalog import services, tasks
+from apps.catalog.models import SyncRun
 from apps.catalog.tmdb import TMDBClient, TMDBError
 
 
@@ -62,10 +63,14 @@ class Command(BaseCommand):
                     f"Genres: {genres.as_dict()}. Providers: {providers.as_dict()}."
                 )
                 total = services.SyncStats()
-                batches = services.discover_popular_ids(tmdb, pages, tasks.BATCH_SIZE)
-                for number, batch in enumerate(batches, start=1):
-                    total += services.refresh_movies(batch, tmdb)
-                    self.stdout.write(f"Batch {number}: {total.as_dict()}")
+                with services.track_sync(SyncRun.Kind.INITIAL) as run:
+                    batches = services.discover_popular_ids(
+                        tmdb, pages, tasks.BATCH_SIZE
+                    )
+                    for number, batch in enumerate(batches, start=1):
+                        total += services.refresh_movies(batch, tmdb)
+                        run.stats = total.as_dict() | {"pages": pages}
+                        self.stdout.write(f"Batch {number}: {total.as_dict()}")
         except TMDBError as error:
             raise CommandError(f"TMDB failed: {error}") from error
         self.stdout.write(

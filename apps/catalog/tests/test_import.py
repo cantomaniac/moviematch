@@ -89,7 +89,7 @@ def queued(monkeypatch):
     """Record refresh_movie_batch.delay calls instead of sending them to Redis."""
     calls = []
     monkeypatch.setattr(
-        tasks.refresh_movie_batch, "delay", lambda ids: calls.append(ids)
+        tasks.refresh_movie_batch, "delay", lambda ids, run_id: calls.append(ids)
     )
     return calls
 
@@ -107,7 +107,12 @@ def test_import_initial_syncs_lists_then_queues_batches(popular, queued):
 
     result = tasks.import_initial.apply(args=[3]).get()
 
-    assert result == {"pages": 3, "batches": 3, "movies": 45}
+    assert result == {
+        "run_id": result["run_id"],
+        "pages": 3,
+        "batches": 3,
+        "movies": 45,
+    }
     assert queued == [ids[:20], ids[20:40], ids[40:]]
     assert Genre.objects.count() == 3
     assert Provider.objects.count() == 2
