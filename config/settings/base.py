@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     "apps.core",
     "apps.users",
     "apps.catalog",
+    "apps.recommendations",
 ]
 
 AUTH_USER_MODEL = "users.User"
