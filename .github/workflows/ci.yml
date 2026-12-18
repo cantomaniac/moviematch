@@ -75,6 +75,8 @@ jobs:
         run: uv run python manage.py check
       - name: No missing migrations
         run: uv run python manage.py makemigrations --check --dry-run
+      - name: OpenAPI schema is valid, with no warnings
+        run: uv run python manage.py spectacular --validate --fail-on-warn --file /dev/null
       - name: pytest
         run: uv run pytest
 

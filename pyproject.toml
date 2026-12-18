@@ -9,18 +9,26 @@ dependencies = [
     "django>=5.2,<5.3",
     "django-celery-beat>=2.9.0",
     "django-environ>=0.14.0",
+    "django-filter>=26.2",
+    "djangorestframework>=3.18.3",
+    "djangorestframework-simplejwt>=5.5.1",
+    "drf-spectacular[sidecar]>=0.30.0",
+    "httpx>=0.29.0",
     "psycopg[binary]>=3.3.9",
     "structlog>=26.1.0",
+    "tenacity>=9.2.1",
 ]
 
 [dependency-groups]
 dev = [
     "celery-types>=0.26.0",
     "django-stubs>=6.1.2",
+    "djangorestframework-stubs>=3.18.2",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-django>=4.14.0",
+    "respx>=0.23.1",
     "ruff>=0.17.6",
 ]
 
@@ -68,7 +76,7 @@ exclude = ["/migrations/", "^\\.venv/"]
 
 [[tool.mypy.overrides]]
 # These packages ship without type information.
-module = ["environ", "django_celery_beat.*"]
+module = ["environ", "django_celery_beat.*", "django_filters.*"]
 ignore_missing_imports = true
 
 [tool.django-stubs]

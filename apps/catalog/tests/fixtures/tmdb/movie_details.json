@@ -1,0 +1,41 @@
+{
+  "id": 27205,
+  "title": "Inception",
+  "original_title": "Inception",
+  "overview": "A thief who steals secrets through dreams is given one last job.",
+  "release_date": "2010-07-15",
+  "runtime": 148,
+  "original_language": "en",
+  "poster_path": "/poster.jpg",
+  "backdrop_path": null,
+  "vote_average": 8.369,
+  "vote_count": 37000,
+  "popularity": 92.5,
+  "adult": false,
+  "genres": [
+    {"id": 28, "name": "Action"},
+    {"id": 878, "name": "Science Fiction"}
+  ],
+  "watch/providers": {
+    "results": {
+      "PL": {
+        "link": "https://www.themoviedb.org/movie/27205/watch?locale=PL",
+        "flatrate": [
+          {"provider_id": 8, "provider_name": "Netflix", "logo_path": "/netflix.jpg", "display_priority": 3}
+        ],
+        "rent": [
+          {"provider_id": 2, "provider_name": "Apple TV", "logo_path": "/apple.jpg", "display_priority": 5}
+        ],
+        "buy": [
+          {"provider_id": 2, "provider_name": "Apple TV", "logo_path": "/apple.jpg", "display_priority": 5}
+        ]
+      },
+      "DE": {
+        "link": "https://www.themoviedb.org/movie/27205/watch?locale=DE",
+        "ads": [
+          {"provider_id": 300, "provider_name": "Pluto TV", "logo_path": null, "display_priority": 40}
+        ]
+      }
+    }
+  }
+}

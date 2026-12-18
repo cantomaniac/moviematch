@@ -1,0 +1,9 @@
+{
+  "page": 1,
+  "total_pages": 500,
+  "total_results": 10000,
+  "results": [
+    {"id": 27205, "title": "Inception", "popularity": 92.5, "adult": false},
+    {"id": 122906, "title": "About Time", "popularity": 41.2, "adult": false}
+  ]
+}

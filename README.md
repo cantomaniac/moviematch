@@ -38,6 +38,23 @@ docker compose exec web python manage.py createsuperuser
 
 The database is migrated automatically when `web` starts.
 
+Load movies from TMDB. This needs `TMDB_API_TOKEN` in `.env`: create a free
+account at themoviedb.org, then copy the **API Read Access Token** from
+Settings → API.
+
+```bash
+make import                  # about 5,000 popular movies (250 pages × 20)
+make import PAGES=10         # a quick 200 for trying things out
+# without make:
+docker compose exec web python manage.py import_movies --pages 250
+```
+
+The command only queues the work; the `worker` container does the import in
+batches of 20 movies (`docker compose logs -f worker` to watch). Running it
+again refreshes existing movies and never creates duplicates.
+`--inline` runs everything in the command itself, with no worker needed.
+Run `make help` to see the other shortcuts.
+
 | What | URL |
 |---|---|
 | App | http://localhost:8000 |
