@@ -231,6 +231,7 @@ def test_failed_night_is_covered_by_the_next_one(today, tmdb_api, monkeypatch):
         ("catalog-sync-changes", "catalog.sync_changes", "daily at 03:00"),
         ("catalog-sync-genres", "catalog.sync_genres", "Sunday at 02:00"),
         ("catalog-sync-providers", "catalog.sync_providers", "Sunday at 02:15"),
+        ("catalog-import-popular", "catalog.import_popular", "Monday at 04:00"),
     ],
 )
 def test_beat_schedule(entry, task, when):
@@ -239,7 +240,18 @@ def test_beat_schedule(entry, task, when):
 
     assert scheduled["task"] == task
     assert task in celery_app.tasks  # the name matches a real task
-    hour, minute = map(int, when.split(" at ")[1].split(":"))
+    day, time = when.split(" at ")
+    hour, minute = map(int, time.split(":"))
     assert (crontab.hour, crontab.minute) == ({hour}, {minute})
-    expected_days = set(range(7)) if when.startswith("daily") else {0}  # 0 = Sunday
-    assert crontab.day_of_week == expected_days
+    # Celery numbers weekdays from Sunday = 0.
+    days = {"daily": set(range(7)), "Sunday": {0}, "Monday": {1}}
+    assert crontab.day_of_week == days[day]
+
+
+def test_every_catalog_task_is_scheduled_or_queued_by_another():
+    """A new periodic task that never got a Beat entry would silently never run."""
+    scheduled = {entry["task"] for entry in celery_app.conf.beat_schedule.values()}
+    queued_by_others = {"catalog.refresh_movie_batch", "catalog.import_initial"}
+    catalog_tasks = {name for name in celery_app.tasks if name.startswith("catalog.")}
+
+    assert catalog_tasks == scheduled | queued_by_others

@@ -290,6 +290,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "catalog.sync_changes",
         "schedule": crontab(minute=0, hour=3),
     },
+    # sync_changes only refreshes movies we have; this one adds new ones.
+    "catalog-import-popular": {
+        "task": "catalog.import_popular",
+        "schedule": crontab(minute=0, hour=4, day_of_week="monday"),
+    },
 }
 
 

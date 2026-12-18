@@ -150,6 +150,7 @@ class SyncKind(models.TextChoices):
     INITIAL = "initial", "Initial import"
     CHANGES = "changes", "Changes"
     PROVIDERS = "providers", "Providers"
+    POPULAR = "popular", "Popular movies"
 
 
 class SyncStatus(models.TextChoices):

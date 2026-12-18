@@ -96,10 +96,34 @@ def import_initial(pages: int) -> dict[str, int]:
     with TMDBClient() as tmdb:
         services.sync_genres(tmdb)
         services.sync_providers(tmdb)
-        run = services.start_run(SyncRun.Kind.INITIAL, pages=pages)
-        batches, movies = _queue_batches(
-            run, lambda: services.discover_popular_ids(tmdb, pages, BATCH_SIZE)
-        )
+        return _import_popular_pages(tmdb, SyncRun.Kind.INITIAL, pages)
+
+
+# The weekly import looks at the top 500 movies (25 pages of 20).
+POPULAR_PAGES = 25
+
+
+@shared_task(name="catalog.import_popular", **_retry_when_tmdb_is_down)
+def import_popular(pages: int = POPULAR_PAGES) -> dict[str, int]:
+    """Weekly: add movies that became popular since the import.
+
+    sync_changes only refreshes movies we already have, so without this the
+    catalog would never grow. Movies only get recommended once they have
+    enough votes, which is roughly when they enter the popular list, so
+    the top 500 each week is enough. Movies already here are refreshed.
+
+    Genres and providers aren't synced first (their own weekly tasks run on
+    Sunday); a movie still adds any genre or provider we don't have yet.
+    """
+    with TMDBClient() as tmdb:
+        return _import_popular_pages(tmdb, SyncRun.Kind.POPULAR, pages)
+
+
+def _import_popular_pages(tmdb: TMDBClient, kind: str, pages: int) -> dict[str, int]:
+    run = services.start_run(kind, pages=pages)
+    batches, movies = _queue_batches(
+        run, lambda: services.discover_popular_ids(tmdb, pages, BATCH_SIZE)
+    )
     return {"run_id": run.pk, "pages": pages, "batches": batches, "movies": movies}
 
 

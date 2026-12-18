@@ -366,7 +366,8 @@ def changes_since() -> datetime.date:
     """First day the next changes sync must cover.
 
     The day the last *successful* changes sync or import started: an import
-    refreshes everything it touches, so it is as good a starting point. A
+    refreshes everything it touches, so it is as good a starting point. The
+    weekly popular import doesn't count: it only touches the top 500. A
     failed run doesn't count, so the next run covers its window again. With
     no successful run at all, look back one day.
     """
