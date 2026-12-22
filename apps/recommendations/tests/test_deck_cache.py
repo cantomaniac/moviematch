@@ -147,8 +147,8 @@ def test_reading_cards_costs_the_same_for_any_page(client, django_assert_num_que
     deck_id = create(client)["id"]
 
     for limit in (1, 10, 30):
-        # deck, services, movies, genres (no services: no streams query)
-        with django_assert_num_queries(4):
+        # deck, swiped, services, movies, genres (no services: no streams)
+        with django_assert_num_queries(5):
             client.get(cards_url(deck_id, limit))
 
 

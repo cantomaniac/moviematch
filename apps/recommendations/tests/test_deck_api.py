@@ -317,8 +317,8 @@ def test_cards_query_count(client, user, netflix, django_assert_num_queries):
     user.streaming_services.add(netflix)
     deck_id = create(client).json()["id"]
 
-    # deck, services, movies, genres, streams; the order comes from the cache
-    with django_assert_num_queries(5):
+    # deck, swiped, services, movies, genres, streams; order from the cache
+    with django_assert_num_queries(6):
         client.get(cards_url(deck_id, 30))
 
 

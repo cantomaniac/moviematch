@@ -179,6 +179,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
         "auth": "10/min",  # register and log in: slows down password guessing
+        "swipes": "120/min",  # per user; a fast human swipes ~1 a second
     },
 }
 

@@ -28,6 +28,7 @@ api_v1_patterns = [
     path("", include("apps.users.api.urls")),
     path("", include("apps.catalog.api.urls")),
     path("", include("apps.recommendations.api.urls")),
+    path("", include("apps.swipes.api.urls")),
 ]
 
 urlpatterns = [

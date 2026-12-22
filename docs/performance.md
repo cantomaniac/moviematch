@@ -14,7 +14,7 @@ only the movies on the page it returns.
 
 | Request | Before caching | After caching | Target |
 |---|---|---|---|
-| `GET /decks/{id}/cards/?limit=10` | 215–228 ms, 11 queries | **66–67 ms, 6 queries** | — |
+| `GET /decks/{id}/cards/?limit=10` | 215–228 ms, 11 queries | **66–67 ms, 6 queries** (7 once swipes exist) | — |
 | `POST /decks/` (builds the whole deck) | 212–250 ms, 6–7 queries | unchanged | < 300 ms |
 
 - "Before" is the same request with the deck's cache entry deleted, which
@@ -24,6 +24,16 @@ only the movies on the page it returns.
 - Cached, a page costs the same 6 queries for 1, 10 or 30 cards (the deck,
   the user's services, the movies, their genres, their streams, plus the JWT
   user). Tests pin these counts.
+
+## Swipes
+
+| Request | Median | Queries | Target |
+|---|---|---|---|
+| `POST /swipes/`, first swipe | 52 ms (max 58) | 8 (4 are savepoints) | < 100 ms |
+| `POST /swipes/`, same movie again | 44 ms | 6 | < 100 ms |
+
+Reading cards now costs one more query: the deck's swiped movies, so they
+drop out of the page (`GET /cards/` cached: 7 including the JWT user).
 
 ## Candidate query
 

@@ -116,8 +116,8 @@ class DeckCardsView(APIView):
         tags=["picking"],
         summary="Get the next cards",
         description=(
-            "The deck's next cards, in order. Only the owner can read a deck; "
-            "anyone else gets 404."
+            "The deck's next unswiped cards, in order: swipe a card and it "
+            "drops out. Only the owner can read a deck; anyone else gets 404."
         ),
         parameters=[
             OpenApiParameter(
@@ -137,8 +137,9 @@ class DeckCardsView(APIView):
         except DeckRequest.DoesNotExist as exc:
             raise Http404 from exc
         limit = query.validated_data["limit"]
-        # The order comes from the cache; only this page's movies are loaded.
-        order = selectors.deck_order(deck)
+        # The order comes from the cache; swiped cards drop out, and only this
+        # page's movies are loaded.
+        order = selectors.unswiped(deck.user, selectors.deck_order(deck))
         refs = order[:limit]
         cards = selectors.load_cards(deck.user, refs)
         data = {"cards": cards, "remaining": len(order) - len(refs)}

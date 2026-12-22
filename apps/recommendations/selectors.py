@@ -39,6 +39,7 @@ from apps.recommendations.engine.ranking import Candidate, rerank
 from apps.recommendations.engine.reasons import MovieFacts, reasons
 from apps.recommendations.models import DeckRequest
 from apps.recommendations.questionnaire import era_years
+from apps.swipes.models import Swipe
 from apps.users.models import User
 
 # Below this many votes a rating says too little, however the Bayesian
@@ -69,9 +70,10 @@ def candidate_movies(
     included) through the aggregate and into Python made it slower than the
     whole step 2. Step 2 then loads the winners by primary key.
 
-    `exclude_movie_ids` drops movies the user has already swiped (Day 9).
-    Queries: the user's services, the scores, the movies, their genres and
-    their streams (plus the mean rating once a day, when its cache is cold).
+    Movies the user swiped before the deck was created are left out;
+    `exclude_movie_ids` leaves out more. Queries: the user's services, the
+    scores, the movies, their genres and their streams (plus the mean rating
+    once a day, when its cache is cold).
     """
     user = deck.user
     country = user_country(user)
@@ -80,6 +82,10 @@ def candidate_movies(
     movies = Movie.objects.visible().filter(
         hard_filters(deck, country=country, service_ids=service_ids)
     )
+    # Never offer a movie the user had already swiped when the deck was made
+    # (US-3.3). Swipes made *in* this deck don't count, so a deck rebuilt
+    # after its cache expires is still the same deck.
+    movies = movies.exclude(id__in=swiped_before(deck))
     excluded = list(exclude_movie_ids)
     if excluded:
         movies = movies.exclude(id__in=excluded)
@@ -109,6 +115,13 @@ def candidate_movies(
         )
         for movie_id, mood, quality, popularity in scores
     ]
+
+
+def swiped_before(deck: DeckRequest) -> QuerySet[Swipe, int]:
+    """IDs of movies the user had swiped before this deck was created."""
+    return Swipe.objects.filter(
+        user_id=deck.user_id, created_at__lt=deck.created_at
+    ).values_list("movie_id", flat=True)
 
 
 def load_movies(
@@ -326,3 +339,15 @@ def load_cards(user: User, refs: Sequence[deck_cache.CardRef]) -> list[Card]:
         for movie_id, reasons in refs
         if movie_id in movies
     ]
+
+
+def unswiped(
+    user: User, order: Sequence[deck_cache.CardRef]
+) -> list[deck_cache.CardRef]:
+    """The deck's cards the user hasn't swiped yet, still in order (1 query)."""
+    swiped = set(
+        Swipe.objects.filter(
+            user=user, movie_id__in=[movie_id for movie_id, _ in order]
+        ).values_list("movie_id", flat=True)
+    )
+    return [ref for ref in order if ref[0] not in swiped]
