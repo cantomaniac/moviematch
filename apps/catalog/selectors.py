@@ -3,8 +3,9 @@ so the prefetching that keeps query counts flat lives in one place.
 """
 
 from django.conf import settings
-from django.db.models import Exists, OuterRef, Prefetch, QuerySet
+from django.db.models import Avg, Exists, OuterRef, Prefetch, QuerySet
 
+from apps.catalog import cache as catalog_cache
 from apps.catalog.models import (
     AvailabilityKind,
     Genre,
@@ -80,3 +81,23 @@ def providers_in(country: str) -> QuerySet[Provider]:
             )
         )
     )
+
+
+# Used for C only while the catalog is empty (TMDB's long-run average).
+FALLBACK_MEAN_RATING = 6.5
+
+
+def mean_rating() -> float:
+    """C in the Bayesian rating: the average TMDB rating of visible movies
+    that have votes. Cached for 24h; any sync run clears it (spec §8.4).
+    """
+
+    def build() -> float:
+        mean = (
+            Movie.objects.visible()
+            .filter(vote_count__gt=0)
+            .aggregate(mean=Avg("vote_average"))["mean"]
+        )
+        return FALLBACK_MEAN_RATING if mean is None else float(mean)
+
+    return float(catalog_cache.remember(catalog_cache.MEAN_RATING_KEY, build))

@@ -1,0 +1,225 @@
+"""The candidate query: from the whole catalog to the top 300 in SQL
+(spec §8.3, step 1).
+
+The database does the heavy part, because it can see every movie at once:
+the questionnaire's hard filters, then the base score from engine/scoring.py,
+written again as SQL expressions, then ORDER BY score LIMIT 300. The engine
+re-ranks those 300 in Python. Tests check that SQL and Python agree.
+"""
+
+import math
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+from django.db.models import (
+    Case,
+    Exists,
+    F,
+    FloatField,
+    OuterRef,
+    Prefetch,
+    Q,
+    QuerySet,
+    Sum,
+    Value,
+    When,
+)
+from django.db.models.expressions import Combinable
+from django.db.models.functions import Cast, Coalesce, Greatest, Least, Ln
+
+from apps.catalog.models import Genre, Movie, MovieAvailability
+from apps.catalog.selectors import STREAMABLE_KINDS, mean_rating, user_country
+from apps.recommendations.engine import scoring
+from apps.recommendations.engine.moods import Mood, get_mood
+from apps.recommendations.engine.ranking import Candidate
+from apps.recommendations.engine.reasons import MovieFacts
+from apps.recommendations.models import DeckRequest
+from apps.recommendations.questionnaire import era_years
+
+# Below this many votes a rating says too little, however the Bayesian
+# formula softens it (spec §8.3).
+MIN_VOTES = 200
+CANDIDATE_LIMIT = 300
+
+
+@dataclass(frozen=True)
+class ScoredMovie:
+    """A candidate: the movie (genres and `user_streams` prefetched) and its
+    base score as the database computed it."""
+
+    movie: Movie
+    base: scoring.BaseScore
+
+
+def candidate_movies(
+    deck: DeckRequest,
+    *,
+    exclude_movie_ids: Iterable[int] = (),
+    limit: int = CANDIDATE_LIMIT,
+) -> list[ScoredMovie]:
+    """The best `limit` movies for these answers, best first.
+
+    Two steps, for speed. Scoring needs a GROUP BY over the genre join, so
+    it selects only IDs and numbers: carrying every movie column (overviews
+    included) through the aggregate and into Python made it slower than the
+    whole step 2. Step 2 then loads the winners by primary key.
+
+    `exclude_movie_ids` drops movies the user has already swiped (Day 9).
+    Queries: the user's services, the scores, the movies, their genres and
+    their streams (plus the mean rating once a day, when its cache is cold).
+    """
+    user = deck.user
+    country = user_country(user)
+    service_ids = list(user.streaming_services.values_list("id", flat=True))
+
+    movies = Movie.objects.visible().filter(
+        hard_filters(deck, country=country, service_ids=service_ids)
+    )
+    excluded = list(exclude_movie_ids)
+    if excluded:
+        movies = movies.exclude(id__in=excluded)
+
+    # Step 1: score and rank, IDs and numbers only.
+    scores = list(
+        with_base_score(movies, get_mood(deck.mood), mean_rating())
+        .order_by(F("base_score").desc(), "id")
+        # F() for annotations: mypy's Django plugin only knows model fields.
+        .values_list("id", F("mood_part"), F("quality_part"), F("popularity_part"))[
+            :limit
+        ]
+    )
+    if not scores:
+        return []
+
+    # Step 2: load the winners, with what the cards and reasons need.
+    streams = (
+        MovieAvailability.objects.filter(
+            country=country, kind__in=STREAMABLE_KINDS, provider_id__in=service_ids
+        )
+        .select_related("provider")
+        .order_by("provider__display_priority", "provider__name")
+    )
+    loaded = Movie.objects.prefetch_related(
+        Prefetch("genres", queryset=Genre.objects.only("id", "tmdb_id", "name")),
+        Prefetch("availability", queryset=streams, to_attr="user_streams"),
+    ).in_bulk([movie_id for movie_id, *_ in scores])
+    return [
+        ScoredMovie(
+            movie=loaded[movie_id],
+            base=scoring.BaseScore(
+                mood=float(mood), quality=float(quality), popularity=float(popularity)
+            ),
+        )
+        for movie_id, mood, quality, popularity in scores
+    ]
+
+
+def hard_filters(deck: DeckRequest, *, country: str, service_ids: list[int]) -> Q:
+    """Everything a movie must pass to be considered at all."""
+    conditions = Q(vote_count__gte=MIN_VOTES)
+    if deck.max_runtime is not None:
+        conditions &= Q(runtime__lte=deck.max_runtime)
+    year_min, year_max = era_years(deck.era)
+    # Date ranges rather than __year, so the release_date index can be used.
+    if year_min is not None:
+        conditions &= Q(release_date__gte=date(year_min, 1, 1))
+    if year_max is not None:
+        conditions &= Q(release_date__lt=date(year_max + 1, 1, 1))
+    if deck.min_rating is not None:
+        conditions &= Q(vote_average__gte=deck.min_rating)
+    if deck.language:
+        conditions &= Q(original_language=deck.language)
+    if deck.only_my_services:
+        # With no services saved this matches nothing; the deck endpoint
+        # asks the user to pick some first.
+        conditions &= Q(
+            Exists(
+                MovieAvailability.objects.filter(
+                    movie=OuterRef("pk"),
+                    country=country,
+                    kind__in=STREAMABLE_KINDS,
+                    provider_id__in=service_ids,
+                )
+            )
+        )
+    return conditions
+
+
+def with_base_score(
+    movies: QuerySet[Movie], mood: Mood, mean: float
+) -> QuerySet[Movie]:
+    """Annotate the base score parts, the same numbers as engine/scoring.py."""
+    return movies.annotate(
+        mood_fit=_mood_fit(mood),
+        mood_part=Case(
+            When(
+                mood_fit__gt=0, then=Least(F("mood_fit") / scoring.MOOD_FULL_FIT, 1.0)
+            ),
+            default=Greatest(F("mood_fit"), -1.0),
+            output_field=FloatField(),
+        ),
+        quality_part=Greatest(
+            Least(
+                (_bayesian_rating(mean) - scoring.RATING_FLOOR)
+                / (scoring.RATING_CEILING - scoring.RATING_FLOOR),
+                1.0,
+            ),
+            0.0,
+        ),
+        popularity_part=Case(
+            When(popularity__lte=0, then=Value(0.0)),
+            default=Least(
+                Ln(F("popularity") + 1.0) / math.log1p(scoring.POPULARITY_CAP), 1.0
+            ),
+            output_field=FloatField(),
+        ),
+        base_score=scoring.MOOD_WEIGHT * F("mood_part")
+        + scoring.QUALITY_WEIGHT * F("quality_part")
+        + scoring.POPULARITY_WEIGHT * F("popularity_part"),
+    )
+
+
+def _mood_fit(mood: Mood) -> Any:
+    """Sum of the mood's weights over the movie's genres (a join + SUM)."""
+    if not mood.weights:
+        return Value(0.0, output_field=FloatField())
+    weight = Case(
+        *(
+            When(genres__tmdb_id=int(genre), then=Value(w))
+            for genre, w in mood.weights.items()
+        ),
+        default=Value(0.0),
+        output_field=FloatField(),
+    )
+    return Coalesce(Sum(weight), 0.0, output_field=FloatField())
+
+
+def _bayesian_rating(mean: float) -> Combinable:
+    """(v / (v + m)) · R + (m / (v + m)) · C, as SQL."""
+    votes = Cast("vote_count", FloatField())
+    rating = Cast("vote_average", FloatField())
+    m = float(scoring.BAYES_MIN_VOTES)
+    return votes / (votes + m) * rating + m / (votes + m) * mean
+
+
+def as_candidate(scored: ScoredMovie) -> Candidate:
+    """The engine's view of a movie from candidate_movies()."""
+    return Candidate(
+        movie_id=scored.movie.pk,
+        genre_ids=tuple(genre.tmdb_id for genre in scored.movie.genres.all()),
+        base=scored.base,
+    )
+
+
+def facts_for(scored: ScoredMovie) -> MovieFacts:
+    """What the reasons quote: rating, votes, and the user's services."""
+    movie = scored.movie
+    streams = getattr(movie, "user_streams", ())  # set by the prefetch above
+    names = dict.fromkeys(stream.provider.name for stream in streams)
+    return MovieFacts(
+        rating=float(movie.vote_average),
+        votes=movie.vote_count,
+        providers=tuple(names),
+    )
