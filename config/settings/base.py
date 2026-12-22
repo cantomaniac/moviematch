@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     "apps.users",
     "apps.catalog",
     "apps.recommendations",
+    "apps.swipes",
 ]
 
 AUTH_USER_MODEL = "users.User"
