@@ -72,6 +72,21 @@ class MovieListSerializer(serializers.ModelSerializer[Movie]):
         return image_url(movie.poster_path, "w342")
 
 
+class MovieCardSerializer(MovieListSerializer):
+    """A movie, plus where it streams on the user's own services."""
+
+    available_on = serializers.SerializerMethodField()
+
+    class Meta(MovieListSerializer.Meta):
+        fields = (*MovieListSerializer.Meta.fields, "available_on")
+
+    @extend_schema_field(AvailabilitySerializer(many=True))
+    def get_available_on(self, movie: Movie) -> list[dict[str, Any]]:
+        # `user_streams` is prefetched by the selectors: the user's services only.
+        rows = getattr(movie, "user_streams", [])
+        return AvailabilitySerializer(rows, many=True).data  # type: ignore[return-value]
+
+
 class MovieDetailSerializer(MovieListSerializer):
     backdrop_url = serializers.SerializerMethodField()
     country = serializers.SerializerMethodField()

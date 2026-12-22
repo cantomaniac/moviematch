@@ -8,7 +8,8 @@ re-ranks those 300 in Python. Tests check that SQL and Python agree.
 """
 
 import math
-from collections.abc import Iterable
+import uuid
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -33,10 +34,11 @@ from apps.catalog.models import Genre, Movie, MovieAvailability
 from apps.catalog.selectors import STREAMABLE_KINDS, mean_rating, user_country
 from apps.recommendations.engine import scoring
 from apps.recommendations.engine.moods import Mood, get_mood
-from apps.recommendations.engine.ranking import Candidate
-from apps.recommendations.engine.reasons import MovieFacts
+from apps.recommendations.engine.ranking import Candidate, rerank
+from apps.recommendations.engine.reasons import MovieFacts, reasons
 from apps.recommendations.models import DeckRequest
 from apps.recommendations.questionnaire import era_years
+from apps.users.models import User
 
 # Below this many votes a rating says too little, however the Bayesian
 # formula softens it (spec §8.3).
@@ -223,3 +225,58 @@ def facts_for(scored: ScoredMovie) -> MovieFacts:
         votes=movie.vote_count,
         providers=tuple(names),
     )
+
+
+# --- decks ---
+
+
+@dataclass(frozen=True)
+class Card:
+    """One card of a deck: the movie (with genres and the user's streams
+    prefetched) and why it's there."""
+
+    movie: Movie
+    reasons: tuple[str, ...]
+
+
+def deck_cards(
+    deck: DeckRequest, *, genre_weights: Mapping[int, float] | None = None
+) -> list[Card]:
+    """The whole deck, in order: candidate query, re-ranking, reasons.
+
+    The same deck always comes out the same (the shuffle is seeded from its
+    ID), as long as the catalog and the excluded movies haven't changed.
+    """
+    found = {s.movie.pk: s for s in candidate_movies(deck)}
+    ranked = rerank(
+        [as_candidate(s) for s in found.values()],
+        deck_id=deck.pk,
+        genre_weights=genre_weights,
+    )
+    mood = get_mood(deck.mood)
+    names = {
+        genre.tmdb_id: genre.name
+        for scored in found.values()
+        for genre in scored.movie.genres.all()
+    }
+    return [
+        Card(
+            movie=found[movie.movie_id].movie,
+            reasons=tuple(
+                reasons(
+                    movie,
+                    mood=mood,
+                    facts=facts_for(found[movie.movie_id]),
+                    genre_weights=genre_weights,
+                    genre_names=names,
+                )
+            ),
+        )
+        for movie in ranked
+    ]
+
+
+def user_deck(user: User, deck_id: uuid.UUID) -> DeckRequest:
+    """The user's own deck. Anyone else's raises DoesNotExist, so a view
+    answers 404 either way and deck IDs can't be probed (spec BR-4)."""
+    return DeckRequest.objects.select_related("user").get(pk=deck_id, user=user)
