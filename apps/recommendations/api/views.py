@@ -98,7 +98,7 @@ class DeckListView(APIView):
             raise serializers.ValidationError(
                 serializers.as_serializer_error(exc)
             ) from exc
-        cards = selectors.deck_cards(deck)
+        cards = selectors.build_deck(deck)
         page = cards[:CARDS_PER_PAGE]
         data = {
             "id": deck.pk,
@@ -136,7 +136,10 @@ class DeckCardsView(APIView):
             deck = selectors.user_deck(_current_user(request), deck_id)
         except DeckRequest.DoesNotExist as exc:
             raise Http404 from exc
-        cards = selectors.deck_cards(deck)
-        page = cards[: query.validated_data["limit"]]
-        data = {"cards": page, "remaining": len(cards) - len(page)}
+        limit = query.validated_data["limit"]
+        # The order comes from the cache; only this page's movies are loaded.
+        order = selectors.deck_order(deck)
+        refs = order[:limit]
+        cards = selectors.load_cards(deck.user, refs)
+        data = {"cards": cards, "remaining": len(order) - len(refs)}
         return Response(DeckCardsSerializer(data).data)

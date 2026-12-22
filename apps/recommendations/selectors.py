@@ -9,7 +9,7 @@ re-ranks those 300 in Python. Tests check that SQL and Python agree.
 
 import math
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -32,6 +32,7 @@ from django.db.models.functions import Cast, Coalesce, Greatest, Least, Ln
 
 from apps.catalog.models import Genre, Movie, MovieAvailability
 from apps.catalog.selectors import STREAMABLE_KINDS, mean_rating, user_country
+from apps.recommendations import cache as deck_cache
 from apps.recommendations.engine import scoring
 from apps.recommendations.engine.moods import Mood, get_mood
 from apps.recommendations.engine.ranking import Candidate, rerank
@@ -96,17 +97,9 @@ def candidate_movies(
         return []
 
     # Step 2: load the winners, with what the cards and reasons need.
-    streams = (
-        MovieAvailability.objects.filter(
-            country=country, kind__in=STREAMABLE_KINDS, provider_id__in=service_ids
-        )
-        .select_related("provider")
-        .order_by("provider__display_priority", "provider__name")
+    loaded = load_movies(
+        [movie_id for movie_id, *_ in scores], country=country, service_ids=service_ids
     )
-    loaded = Movie.objects.prefetch_related(
-        Prefetch("genres", queryset=Genre.objects.only("id", "tmdb_id", "name")),
-        Prefetch("availability", queryset=streams, to_attr="user_streams"),
-    ).in_bulk([movie_id for movie_id, *_ in scores])
     return [
         ScoredMovie(
             movie=loaded[movie_id],
@@ -116,6 +109,25 @@ def candidate_movies(
         )
         for movie_id, mood, quality, popularity in scores
     ]
+
+
+def load_movies(
+    movie_ids: list[int], *, country: str, service_ids: list[int]
+) -> dict[int, Movie]:
+    """Movies by ID, with their genres and `user_streams`: where they stream
+    on these services in this country (3 queries; 2 with no services)."""
+    streams = (
+        MovieAvailability.objects.filter(
+            country=country, kind__in=STREAMABLE_KINDS, provider_id__in=service_ids
+        )
+        .select_related("provider")
+        .order_by("provider__display_priority", "provider__name")
+    )
+    movies = Movie.objects.prefetch_related(
+        Prefetch("genres", queryset=Genre.objects.only("id", "tmdb_id", "name")),
+        Prefetch("availability", queryset=streams, to_attr="user_streams"),
+    ).in_bulk(movie_ids)
+    return dict(movies.items())  # plain Movie values, for mypy
 
 
 def hard_filters(deck: DeckRequest, *, country: str, service_ids: list[int]) -> Q:
@@ -280,3 +292,37 @@ def user_deck(user: User, deck_id: uuid.UUID) -> DeckRequest:
     """The user's own deck. Anyone else's raises DoesNotExist, so a view
     answers 404 either way and deck IDs can't be probed (spec BR-4)."""
     return DeckRequest.objects.select_related("user").get(pk=deck_id, user=user)
+
+
+def build_deck(deck: DeckRequest) -> list[Card]:
+    """Build the whole deck and cache its order and reasons (POST /decks/)."""
+    cards = deck_cards(deck)
+    deck_cache.remember_deck(deck.pk, [(c.movie.pk, c.reasons) for c in cards])
+    return cards
+
+
+def deck_order(deck: DeckRequest) -> list[deck_cache.CardRef]:
+    """The deck's order and reasons: from the cache, or rebuilt if it expired."""
+    order = deck_cache.cached_deck(deck.pk)
+    if order is None:
+        order = [(c.movie.pk, c.reasons) for c in build_deck(deck)]
+    return order
+
+
+def load_cards(user: User, refs: Sequence[deck_cache.CardRef]) -> list[Card]:
+    """Cards for these cached entries, in order (GET /cards/).
+
+    Loads only these movies: 4 queries for any page (3 with no services).
+    A movie removed from the catalog since the deck was built is skipped.
+    """
+    service_ids = list(user.streaming_services.values_list("id", flat=True))
+    movies = load_movies(
+        [movie_id for movie_id, _ in refs],
+        country=user_country(user),
+        service_ids=service_ids,
+    )
+    return [
+        Card(movie=movies[movie_id], reasons=reasons)
+        for movie_id, reasons in refs
+        if movie_id in movies
+    ]
