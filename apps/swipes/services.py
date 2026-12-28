@@ -10,6 +10,7 @@ from django.db import transaction
 from apps.catalog.models import Movie
 from apps.recommendations.cache import cached_deck
 from apps.recommendations.models import DeckRequest
+from apps.recommendations.tasks import queue_taste_update
 from apps.swipes.models import Decision, Swipe, WatchlistItem, WatchlistSource
 from apps.users.models import User
 
@@ -33,7 +34,8 @@ def swipe_record(
     """Record a solo swipe; swiping the same movie again updates it (BR-1).
 
     A like also puts the movie on the watchlist; changing that like takes it
-    off again. Both happen in one transaction, so they can't disagree.
+    off again. Both happen in one transaction, so they can't disagree. Once
+    it commits, an update of the user's taste profile is queued.
 
     Safe under concurrent requests:
     update_or_create locks an existing row, and if two requests both try to
@@ -78,6 +80,8 @@ def swipe_record(
         )
     elif not created:
         _remove_liked(user, movie_id)
+    # robust: the swipe is saved, so a failure to queue is logged, not raised.
+    transaction.on_commit(lambda: queue_taste_update(user.pk), robust=True)
     return SwipeResult(swipe, created, added)
 
 

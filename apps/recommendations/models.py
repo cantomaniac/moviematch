@@ -81,3 +81,27 @@ class DeckRequest(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.get_mood_display()} deck for {self.user}"
+
+
+class TasteProfile(models.Model):
+    """What a user's swipes say about their taste (spec §6.6).
+
+    Derived data: it's recomputed from all swipes by a Celery task, so it can
+    be deleted at any time. A user without one simply gets no taste boost.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="taste_profile",
+    )
+    genre_weights = models.JSONField(
+        default=dict,
+        help_text="TMDB genre ID -> weight, from -0.5 (avoids) to 1 (loves).",
+    )
+    swipe_count = models.PositiveIntegerField(default=0)
+    computed_at = models.DateTimeField()
+
+    def __str__(self) -> str:
+        return f"{self.user}'s taste"

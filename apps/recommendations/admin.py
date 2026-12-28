@@ -1,8 +1,9 @@
 from django.contrib import admin
+from django.http import HttpRequest
 from django.utils.html import format_html, format_html_join
 
 from apps.recommendations import selectors
-from apps.recommendations.models import DeckRequest
+from apps.recommendations.models import DeckRequest, TasteProfile
 
 
 @admin.register(DeckRequest)
@@ -29,3 +30,16 @@ class DeckRequestAdmin(admin.ModelAdmin):
             ((card.movie, " · ".join(card.reasons)) for card in cards),
         )
         return format_html("<ol>{}</ol>", rows)
+
+
+@admin.register(TasteProfile)
+class TasteProfileAdmin(admin.ModelAdmin):
+    """Read-only: the profile is computed from swipes, edits would be lost."""
+
+    list_display = ("user", "swipe_count", "computed_at")
+    list_select_related = ("user",)
+    search_fields = ("user__email",)
+    readonly_fields = ("user", "genre_weights", "swipe_count", "computed_at")
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
