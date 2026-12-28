@@ -2,7 +2,7 @@ from typing import Any
 
 from rest_framework import serializers
 
-from apps.swipes.models import Decision, Swipe
+from apps.swipes.models import Decision
 
 
 class SwipeCreateSerializer(serializers.Serializer[Any]):
@@ -17,13 +17,19 @@ class SwipeCreateSerializer(serializers.Serializer[Any]):
     )
 
 
-class SwipeSerializer(serializers.ModelSerializer[Swipe]):
-    movie_id = serializers.IntegerField()
+class SwipeSerializer(serializers.Serializer[Any]):
+    """A services.SwipeResult."""
+
+    movie_id = serializers.IntegerField(source="swipe.movie_id")
+    decision = serializers.ChoiceField(
+        source="swipe.decision", choices=Decision.choices
+    )
     deck_id = serializers.UUIDField(
+        source="swipe.deck_id",
         allow_null=True,
         help_text="null if no deck was sent, or the movie isn't in it.",
     )
-
-    class Meta:
-        model = Swipe
-        fields = ("movie_id", "decision", "deck_id")
+    added_to_watchlist = serializers.BooleanField(
+        help_text="True when this swipe put the movie on your watchlist; false "
+        "if it was already there."
+    )

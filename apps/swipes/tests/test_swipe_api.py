@@ -91,6 +91,7 @@ def test_first_swipe_is_created(client, user, movie):
         "movie_id": movie.pk,
         "decision": "like",
         "deck_id": None,
+        "added_to_watchlist": True,
     }
     assert Swipe.objects.get().user == user
 
@@ -253,12 +254,13 @@ def test_the_real_rate_is_120_a_minute(settings):
 def test_swipe_query_count(client, user, movie, django_assert_num_queries):
     deck = DeckRequest.objects.create(user=user, mood="cozy")
 
-    # movie check, deck check, select-for-update, insert; the other 4 are
-    # update_or_create's savepoints, which never leave the transaction
-    with django_assert_num_queries(8):
+    # movie check, deck check, then select + insert for both the swipe and the
+    # watchlist; the other 8 only open and release savepoints
+    with django_assert_num_queries(14):
         swipe(client, movie.pk, deck_id=str(deck.pk))
-    # swiping again: the same checks, then an update instead of an insert
-    with django_assert_num_queries(6):
+    # changing it: the checks, select + update, delete from the watchlist,
+    # and 4 for savepoints
+    with django_assert_num_queries(9):
         swipe(client, movie.pk, "skip", deck_id=str(deck.pk))
 
 

@@ -60,7 +60,7 @@ class Swipe(TimeStampedModel):
             ),
         ]
         indexes: ClassVar[list[models.Index]] = [
-            # Swipe history and "undo my last swipe", newest first.
+            # Swipe history, newest first.
             models.Index(
                 fields=["user", "-updated_at"], name="swipes_swipe_user_recent_idx"
             ),
@@ -68,3 +68,51 @@ class Swipe(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.user} {self.get_decision_display().lower()}: {self.movie}"
+
+
+class WatchlistSource(models.TextChoices):
+    SOLO = "solo", "Liked in a solo deck"
+    MATCH = "match", "From a match"
+    COLLECTION = "collection", "From a collection"
+
+
+class WatchlistItem(TimeStampedModel):
+    """A movie the user wants to watch, or has watched (spec §6.5)."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="watchlist",
+        db_index=False,  # both indexes below start with user
+    )
+    movie = models.ForeignKey(
+        "catalog.Movie", on_delete=models.CASCADE, related_name="watchlist_items"
+    )
+    source = models.CharField(
+        max_length=10,
+        choices=WatchlistSource,
+        default=WatchlistSource.SOLO,
+        help_text="How the movie first got here.",
+    )
+    watched_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["user", "movie"], name="swipes_watchlist_one_per_movie"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(source__in=WatchlistSource.values),
+                name="swipes_watchlist_source_valid",
+                violation_error_message="Unknown source.",
+            ),
+        ]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(
+                fields=["user", "-created_at"], name="swipes_watchlist_recent_idx"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user}: {self.movie}"

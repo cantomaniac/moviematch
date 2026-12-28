@@ -25,7 +25,8 @@ class SwipeListView(APIView):
             "Like, skip or mark as seen. Swiping the same movie again changes "
             "the decision instead of adding a second swipe: `201` the first "
             "time, `200` after that. A swiped movie leaves its deck's "
-            "remaining cards and never comes back in your decks. Limited to "
+            "remaining cards and never comes back in your decks. A like adds "
+            "it to your watchlist, and changing that like removes it. Limited to "
             "120 swipes a minute."
         ),
         request=SwipeCreateSerializer,
@@ -51,7 +52,7 @@ class SwipeListView(APIView):
         data = SwipeCreateSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         try:
-            swipe, created = services.swipe_record(
+            result = services.swipe_record(
                 cast(User, request.user), **data.validated_data
             )
         except DjangoValidationError as exc:
@@ -59,6 +60,6 @@ class SwipeListView(APIView):
                 serializers.as_serializer_error(exc)
             ) from exc
         return Response(
-            SwipeSerializer(swipe).data,
-            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            SwipeSerializer(result).data,
+            status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK,
         )
