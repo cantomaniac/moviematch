@@ -160,3 +160,111 @@ def test_the_query_count_is_flat(client, user):
 
 def test_login_is_required(api_client):
     assert api_client.get(WATCHLIST).status_code == 401
+
+
+# --- filters ---
+
+
+@pytest.fixture
+def mixed(user):
+    now = timezone.now()
+    save(user, "Liked")
+    save(user, "Liked, watched", watched_at=now)
+    save(user, "Matched", source="match")
+    save(user, "Matched, watched", source="match", watched_at=now)
+
+
+@pytest.mark.usefixtures("mixed")
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ({}, ["Matched, watched", "Matched", "Liked, watched", "Liked"]),
+        ({"watched": "true"}, ["Matched, watched", "Liked, watched"]),
+        ({"watched": "false"}, ["Matched", "Liked"]),
+        ({"source": "solo"}, ["Liked, watched", "Liked"]),
+        ({"source": "match", "watched": "false"}, ["Matched"]),
+        (
+            {"source": "solo,match", "watched": "true"},
+            ["Matched, watched", "Liked, watched"],
+        ),
+        ({"source": "match, collection"}, ["Matched, watched", "Matched"]),
+        ({"source": "collection"}, []),
+    ],
+)
+def test_filters(client, query, expected):
+    assert titles(client.get(WATCHLIST, query)) == expected
+
+
+@pytest.mark.usefixtures("mixed")
+def test_the_next_page_keeps_the_filter(client):
+    query = {"watched": "false", "source": "solo,match", "page_size": 1}
+    first = client.get(WATCHLIST, query)
+
+    second = client.get(first.json()["next"])
+
+    assert titles(first) + titles(second) == ["Matched", "Liked"]
+    assert second.json()["next"] is None
+
+
+@pytest.fixture
+def by_genre(user) -> dict[str, int]:
+    """Three movies; returns the genre IDs by name."""
+    comedy, drama, war = (make_genre(name) for name in ("Comedy", "Drama", "War"))
+    save(user, "Funny").movie.genres.set([comedy])
+    save(user, "Sad and funny").movie.genres.set([comedy, drama])
+    save(user, "Sad", watched_at=timezone.now()).movie.genres.set([drama])
+    return {genre.name: genre.pk for genre in (comedy, drama, war)}
+
+
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        (["Comedy"], ["Sad and funny", "Funny"]),
+        # Any of them, and a movie with both shows once.
+        (["Comedy", "Drama"], ["Sad", "Sad and funny", "Funny"]),
+        (["Drama", "War"], ["Sad", "Sad and funny"]),
+        (["War"], []),
+    ],
+)
+def test_filter_by_genres(client, by_genre, names, expected):
+    query = {"genre": ",".join(str(by_genre[name]) for name in names)}
+
+    assert titles(client.get(WATCHLIST, query)) == expected
+
+
+def test_repeating_a_filter_works_too(client, by_genre):
+    query = {"genre": [by_genre["Comedy"], by_genre["Drama"]]}
+
+    assert titles(client.get(WATCHLIST, query)) == ["Sad", "Sad and funny", "Funny"]
+
+
+@pytest.mark.usefixtures("mixed")
+def test_an_empty_filter_is_ignored(client):
+    query = {"genre": "", "source": "", "watched": ""}
+
+    assert len(titles(client.get(WATCHLIST, query))) == 4
+
+
+def test_genres_combine_with_other_filters(client, by_genre):
+    genres = f"{by_genre['Comedy']},{by_genre['Drama']}"
+    query = {"genre": genres, "watched": "false"}
+
+    assert titles(client.get(WATCHLIST, query)) == ["Sad and funny", "Funny"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {"watched": "maybe"},
+        {"source": "friend"},
+        {"source": "solo,friend"},
+        {"genre": "comedy"},
+        {"genre": "999999"},
+        {"genre": "9" * 30},
+    ],
+)
+def test_an_unknown_filter_value_is_a_400(client, query):
+    response = client.get(WATCHLIST, query)
+
+    assert response.status_code == 400
+    assert list(response.json()["error"]["details"]) == list(query)
