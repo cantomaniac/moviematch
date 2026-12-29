@@ -45,6 +45,13 @@ class DeckRequest(TimeStampedModel):
     language = models.CharField(
         max_length=8, blank=True, help_text="Original language code, e.g. 'en'."
     )
+    # A copy, not a lookup: the profile changes as the user swipes, but a deck
+    # rebuilt after its cache expires must come out in the same order.
+    genre_weights = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="The user's taste when the deck was made: TMDB genre ID -> weight.",
+    )
 
     class Meta:
         ordering = ("-created_at",)

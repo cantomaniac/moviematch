@@ -297,8 +297,8 @@ def warm_mean():
 
 @pytest.mark.usefixtures("catalog", "warm_mean")
 def test_create_query_count(client, django_assert_num_queries):
-    # insert, services, scores, movies, genres (no services: no streams query)
-    with django_assert_num_queries(5):
+    # taste, insert, services, scores, movies, genres (no services: no streams)
+    with django_assert_num_queries(6):
         create(client)
 
 
@@ -308,7 +308,7 @@ def test_create_with_my_services_adds_one_check(
 ):
     user.streaming_services.add(netflix)
 
-    with django_assert_num_queries(7):
+    with django_assert_num_queries(8):
         create(client, only_my_services=True)
 
 
@@ -328,5 +328,5 @@ def test_query_count_doesnt_grow_with_the_catalog(client, django_assert_num_quer
     for i in range(80):
         make_movie(f"Extra {i}", vote_count=1000).genres.add(genre)
 
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(6):
         create(client)

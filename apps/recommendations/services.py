@@ -8,6 +8,7 @@ from django.utils import timezone
 from apps.recommendations.engine import taste
 from apps.recommendations.models import DeckRequest, TasteProfile
 from apps.recommendations.questionnaire import Era
+from apps.recommendations.selectors import taste_weights
 from apps.swipes.models import Decision, Swipe
 from apps.users.models import User
 
@@ -22,7 +23,8 @@ def deck_create(
     only_my_services: bool = False,
     language: str = "",
 ) -> DeckRequest:
-    """Save one set of questionnaire answers as a DeckRequest.
+    """Save one set of questionnaire answers as a DeckRequest, with the user's
+    taste at this moment.
 
     Raises django.core.exceptions.ValidationError with field errors, including
     when "only my services" is asked for but the user hasn't picked any: that
@@ -44,6 +46,7 @@ def deck_create(
         min_rating=min_rating,
         only_my_services=only_my_services,
         language=language,
+        genre_weights=taste_weights(user),
     )
     # Field checks (choices, ranges) only. The DB constraints run on INSERT
     # anyway; checking them here first cost 13 extra queries per deck.

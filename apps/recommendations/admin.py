@@ -13,7 +13,7 @@ class DeckRequestAdmin(admin.ModelAdmin):
     list_select_related = ("user",)
     search_fields = ("=id", "user__email")
     raw_id_fields = ("user",)
-    readonly_fields = ("id", "created_at", "updated_at", "movies")
+    readonly_fields = ("id", "genre_weights", "created_at", "updated_at", "movies")
     date_hierarchy = "created_at"
 
     @admin.display(description="Movies")

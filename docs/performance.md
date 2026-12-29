@@ -24,6 +24,9 @@ only the movies on the page it returns.
 - Cached, a page costs the same 6 queries for 1, 10 or 30 cards (the deck,
   the user's services, the movies, their genres, their streams, plus the JWT
   user). Tests pin these counts.
+- `POST /decks/` also reads the user's taste profile: one more
+  query (7–8), and still 213 ms. The weights are saved on the deck, so
+  rebuilding it needs no extra query and gives the same order.
 
 ## Swipes
 

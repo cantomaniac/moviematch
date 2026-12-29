@@ -9,7 +9,7 @@ re-ranks those 300 in Python. Tests check that SQL and Python agree.
 
 import math
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -37,7 +37,7 @@ from apps.recommendations.engine import scoring
 from apps.recommendations.engine.moods import Mood, get_mood
 from apps.recommendations.engine.ranking import Candidate, rerank
 from apps.recommendations.engine.reasons import MovieFacts, reasons
-from apps.recommendations.models import DeckRequest
+from apps.recommendations.models import DeckRequest, TasteProfile
 from apps.recommendations.questionnaire import era_years
 from apps.swipes.models import Swipe, WatchlistItem
 from apps.users.models import User
@@ -273,14 +273,21 @@ class Card:
     reasons: tuple[str, ...]
 
 
-def deck_cards(
-    deck: DeckRequest, *, genre_weights: Mapping[int, float] | None = None
-) -> list[Card]:
+def taste_weights(user: User) -> dict[str, float]:
+    """The user's genre weights as stored; empty if they have no profile yet."""
+    profile = TasteProfile.objects.filter(user=user).only("genre_weights").first()
+    return profile.genre_weights if profile else {}
+
+
+def deck_cards(deck: DeckRequest) -> list[Card]:
     """The whole deck, in order: candidate query, re-ranking, reasons.
 
-    The same deck always comes out the same (the shuffle is seeded from its
-    ID), as long as the catalog and the excluded movies haven't changed.
+    The same deck always comes out the same, as long as the catalog hasn't
+    changed: the shuffle is seeded from its ID, and the taste is the copy
+    saved on the deck, not the user's current one.
     """
+    # JSON object keys are strings; the engine uses TMDB's integer IDs.
+    genre_weights = {int(g): weight for g, weight in deck.genre_weights.items()}
     found = {s.movie.pk: s for s in candidate_movies(deck)}
     ranked = rerank(
         [as_candidate(s) for s in found.values()],
