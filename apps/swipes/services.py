@@ -1,4 +1,4 @@
-"""Swipe write operations, shared by the API and (later) the HTMX pages."""
+"""Swipe and watchlist write operations, shared by the API and (later) the HTMX pages."""
 
 import uuid
 from typing import Any, NamedTuple
@@ -98,8 +98,8 @@ def _may_be_in_deck(deck: DeckRequest, movie_id: int) -> bool:
 def _remove_liked(user: User, movie_id: int) -> None:
     """Take a movie off the watchlist if only a solo like put it there.
 
-    Matches and collection picks stay, and so do movies already marked as
-    watched: that's the user's history, not a plan.
+    Matches, collection picks and movies added by hand stay, and so do movies
+    already marked as watched: that's the user's history, not a plan.
     """
     WatchlistItem.objects.filter(
         user=user,
@@ -107,3 +107,16 @@ def _remove_liked(user: User, movie_id: int) -> None:
         source=WatchlistSource.SOLO,
         watched_at__isnull=True,
     ).delete()
+
+
+def watchlist_add(user: User, *, movie_id: int) -> tuple[WatchlistItem, bool]:
+    """Put a movie on the watchlist by hand. Returns (item, created).
+
+    A movie that's already there is left as it was. Raises ValidationError
+    for an unknown movie.
+    """
+    if not Movie.objects.visible().filter(pk=movie_id).exists():
+        raise ValidationError({"movie_id": ["Unknown movie."]})
+    return WatchlistItem.objects.get_or_create(
+        user=user, movie_id=movie_id, defaults={"source": WatchlistSource.MANUAL}
+    )

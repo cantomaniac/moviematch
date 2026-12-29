@@ -74,6 +74,7 @@ class WatchlistSource(models.TextChoices):
     SOLO = "solo", "Liked in a solo deck"
     MATCH = "match", "From a match"
     COLLECTION = "collection", "From a collection"
+    MANUAL = "manual", "Added by hand"
 
 
 class WatchlistItem(TimeStampedModel):

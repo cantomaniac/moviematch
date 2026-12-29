@@ -1,6 +1,6 @@
 """Watchlist read queries, shared by the API and (later) the HTMX pages."""
 
-from django.db.models import Prefetch, QuerySet
+from django.db.models import Prefetch, QuerySet, prefetch_related_objects
 
 from apps.catalog.models import Genre
 from apps.catalog.selectors import user_country, user_streams
@@ -28,3 +28,9 @@ def watchlist(user: User) -> QuerySet[WatchlistItem]:
         .select_related("movie")
         .prefetch_related(*_card_data(user))
     )
+
+
+def with_card_data(user: User, item: WatchlistItem) -> WatchlistItem:
+    """The same item, loaded like the ones in watchlist()."""
+    prefetch_related_objects([item], *_card_data(user))
+    return item

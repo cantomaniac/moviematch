@@ -43,3 +43,7 @@ class WatchlistItemSerializer(serializers.ModelSerializer[WatchlistItem]):
     class Meta:
         model = WatchlistItem
         fields = ("movie", "source", "added_at", "watched_at")
+
+
+class WatchlistAddSerializer(serializers.Serializer[Any]):
+    movie_id = serializers.IntegerField(min_value=1)

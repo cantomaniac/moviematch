@@ -1,6 +1,7 @@
-"""GET /watchlist/."""
+"""GET and POST /watchlist/."""
 
 from base64 import b64encode
+from typing import Any
 
 import pytest
 from django.db import connection
@@ -14,7 +15,7 @@ from apps.catalog.tests.factories import (
     make_movie,
     make_provider,
 )
-from apps.swipes.models import WatchlistItem
+from apps.swipes.models import Swipe, WatchlistItem
 from apps.swipes.services import swipe_record
 from apps.users.tests.factories import make_user
 
@@ -36,6 +37,10 @@ def save(user, title: str, **fields) -> WatchlistItem:
 def titles(response) -> list[str]:
     assert response.status_code == 200
     return [item["movie"]["title"] for item in response.json()["results"]]
+
+
+def add(client, movie_id: Any):
+    return client.post(WATCHLIST, {"movie_id": movie_id}, format="json")
 
 
 def test_an_empty_watchlist(client):
@@ -160,6 +165,7 @@ def test_the_query_count_is_flat(client, user):
 
 def test_login_is_required(api_client):
     assert api_client.get(WATCHLIST).status_code == 401
+    assert add(api_client, make_movie("About Time").pk).status_code == 401
 
 
 # --- filters ---
@@ -268,3 +274,72 @@ def test_an_unknown_filter_value_is_a_400(client, query):
 
     assert response.status_code == 400
     assert list(response.json()["error"]["details"]) == list(query)
+
+
+# --- adding by hand ---
+
+
+def test_adding_a_movie(client, user):
+    movie = make_movie("About Time")
+
+    response = add(client, movie.pk)
+
+    assert response.status_code == 201
+    assert (response.json()["movie"]["id"], response.json()["source"]) == (
+        movie.pk,
+        "manual",
+    )
+    assert titles(client.get(WATCHLIST, {"source": "manual"})) == ["About Time"]
+    assert not Swipe.objects.exists()  # not a swipe, so taste doesn't change
+
+
+def test_the_added_movie_says_where_it_streams(client, user):
+    netflix = make_provider("Netflix")
+    user.streaming_services.add(netflix)
+    movie = make_movie("About Time")
+    make_availability(movie, netflix)
+
+    [stream] = add(client, movie.pk).json()["movie"]["available_on"]
+
+    assert stream["provider"]["name"] == "Netflix"
+
+
+def test_adding_a_movie_that_is_already_there(client, user):
+    movie = make_movie("About Time")
+    swipe_record(user, movie_id=movie.pk, decision="like")
+
+    response = add(client, movie.pk)
+
+    assert (response.status_code, response.json()["source"]) == (200, "solo")
+    assert user.watchlist.count() == 1
+
+
+def test_a_movie_added_by_hand_survives_a_changed_swipe(client, user):
+    movie = make_movie("About Time")
+    add(client, movie.pk)
+
+    swipe_record(user, movie_id=movie.pk, decision="like")
+    swipe_record(user, movie_id=movie.pk, decision="skip")
+
+    assert user.watchlist.get().source == "manual"
+
+
+def test_adding_only_changes_your_own_list(client, user):
+    movie = make_movie("About Time")
+    other = make_user("other@example.com")
+    WatchlistItem.objects.create(user=other, movie=movie, source="match")
+
+    assert add(client, movie.pk).status_code == 201
+    assert other.watchlist.get().source == "match"
+
+
+@pytest.mark.parametrize("movie_id", [999_999, 0, "abc", None])
+def test_an_unknown_movie_is_a_400(client, movie_id):
+    response = add(client, movie_id)
+
+    assert response.status_code == 400
+    assert "movie_id" in response.json()["error"]["details"]
+
+
+def test_adult_titles_cannot_be_added(client):
+    assert add(client, make_movie("Hidden", adult=True).pk).status_code == 400

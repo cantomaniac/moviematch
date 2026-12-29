@@ -22,6 +22,7 @@ from apps.swipes.api.filters import WatchlistFilter
 from apps.swipes.api.serializers import (
     SwipeCreateSerializer,
     SwipeSerializer,
+    WatchlistAddSerializer,
     WatchlistItemSerializer,
 )
 from apps.swipes.models import WatchlistItem, WatchlistSource
@@ -120,7 +121,7 @@ class SwipeListView(APIView):
     )
 )
 class WatchlistView(generics.ListAPIView[WatchlistItem]):
-    """The user's own watchlist."""
+    """The user's own watchlist: read it, or add a movie by hand."""
 
     queryset = WatchlistItem.objects.none()  # only tells Swagger the model
     serializer_class = WatchlistItemSerializer
@@ -130,3 +131,35 @@ class WatchlistView(generics.ListAPIView[WatchlistItem]):
 
     def get_queryset(self) -> QuerySet[WatchlistItem]:
         return selectors.watchlist(cast(User, self.request.user))
+
+    @extend_schema(
+        tags=["watchlist"],
+        summary="Add a movie",
+        description=(
+            "Adds a movie by hand (`source` is `manual`), without swiping it. "
+            "`201` when it's added; `200` if it was already on the list, which "
+            "changes nothing. Unlike a liked movie, it stays if you later skip "
+            "it in a deck."
+        ),
+        request=WatchlistAddSerializer,
+        responses={
+            201: OpenApiResponse(WatchlistItemSerializer, description="Added."),
+            200: OpenApiResponse(WatchlistItemSerializer, description="Already there."),
+            **error_responses(400, 401),
+        },
+        examples=[VALIDATION_ERROR_EXAMPLE],
+    )
+    def post(self, request: Request) -> Response:
+        data = WatchlistAddSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        user = cast(User, request.user)
+        try:
+            item, created = services.watchlist_add(user, **data.validated_data)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(
+                serializers.as_serializer_error(exc)
+            ) from exc
+        return Response(
+            WatchlistItemSerializer(selectors.with_card_data(user, item)).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
