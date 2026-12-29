@@ -2,7 +2,8 @@ from typing import Any
 
 from rest_framework import serializers
 
-from apps.swipes.models import Decision
+from apps.catalog.api.serializers import MovieCardSerializer
+from apps.swipes.models import Decision, WatchlistItem
 
 
 class SwipeCreateSerializer(serializers.Serializer[Any]):
@@ -33,3 +34,12 @@ class SwipeSerializer(serializers.Serializer[Any]):
         help_text="True when this swipe put the movie on your watchlist; false "
         "if it was already there."
     )
+
+
+class WatchlistItemSerializer(serializers.ModelSerializer[WatchlistItem]):
+    movie = MovieCardSerializer()
+    added_at = serializers.DateTimeField(source="created_at")
+
+    class Meta:
+        model = WatchlistItem
+        fields = ("movie", "source", "added_at", "watched_at")

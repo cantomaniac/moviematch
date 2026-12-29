@@ -218,6 +218,7 @@ SPECTACULAR_SETTINGS = {
             "name": "picking",
             "description": "Answer the questionnaire, get a deck, swipe.",
         },
+        {"name": "watchlist", "description": "The movies you want to watch."},
     ],
 }
 

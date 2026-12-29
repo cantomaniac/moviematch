@@ -1,15 +1,27 @@
 from typing import cast
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema
-from rest_framework import serializers, status
+from django.db.models import QuerySet
+from drf_spectacular.utils import (
+    OpenApiExample,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+)
+from rest_framework import generics, serializers, status
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.openapi import VALIDATION_ERROR_EXAMPLE, error_responses
-from apps.swipes import services
-from apps.swipes.api.serializers import SwipeCreateSerializer, SwipeSerializer
+from apps.core.pagination import NewestFirst
+from apps.swipes import selectors, services
+from apps.swipes.api.serializers import (
+    SwipeCreateSerializer,
+    SwipeSerializer,
+    WatchlistItemSerializer,
+)
+from apps.swipes.models import WatchlistItem
 from apps.users.models import User
 
 
@@ -63,3 +75,30 @@ class SwipeListView(APIView):
             SwipeSerializer(result).data,
             status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK,
         )
+
+
+@extend_schema_view(
+    get=extend_schema(
+        tags=["watchlist"],
+        summary="List your watchlist",
+        description=(
+            "Newest first. `source` says how the movie got here; `watched_at` "
+            "is null until it's marked as watched; `available_on` lists the "
+            "ones of your services it streams on now. Follow `next` for more; a "
+            "cursor keeps its place even if movies are added or removed while "
+            "you scroll. A broken cursor is a 404."
+        ),
+        responses={
+            200: WatchlistItemSerializer(many=True),
+            **error_responses(401, 404),
+        },
+    )
+)
+class WatchlistView(generics.ListAPIView[WatchlistItem]):
+    """The user's own watchlist."""
+
+    serializer_class = WatchlistItemSerializer
+    pagination_class = NewestFirst
+
+    def get_queryset(self) -> QuerySet[WatchlistItem]:
+        return selectors.watchlist(cast(User, self.request.user))

@@ -2,6 +2,8 @@
 so the prefetching that keeps query counts flat lives in one place.
 """
 
+from collections.abc import Iterable
+
 from django.conf import settings
 from django.db.models import Avg, Exists, OuterRef, Prefetch, QuerySet
 
@@ -57,6 +59,22 @@ def streams_on(provider_id: int, country: str) -> Exists:
             country=country,
             kind__in=STREAMABLE_KINDS,
         )
+    )
+
+
+def user_streams(
+    country: str, providers: Iterable[int] | QuerySet[Provider]
+) -> QuerySet[MovieAvailability]:
+    """Where movies stream on these services in this country, in display order.
+
+    Prefetch it with to_attr="user_streams", which MovieCardSerializer reads.
+    """
+    return (
+        MovieAvailability.objects.filter(
+            country=country, kind__in=STREAMABLE_KINDS, provider__in=providers
+        )
+        .select_related("provider")
+        .order_by("provider__display_priority", "provider__name")
     )
 
 

@@ -31,7 +31,12 @@ from django.db.models.expressions import Combinable
 from django.db.models.functions import Cast, Coalesce, Greatest, Least, Ln
 
 from apps.catalog.models import Genre, Movie, MovieAvailability
-from apps.catalog.selectors import STREAMABLE_KINDS, mean_rating, user_country
+from apps.catalog.selectors import (
+    STREAMABLE_KINDS,
+    mean_rating,
+    user_country,
+    user_streams,
+)
 from apps.recommendations import cache as deck_cache
 from apps.recommendations.engine import scoring
 from apps.recommendations.engine.moods import Mood, get_mood
@@ -138,16 +143,13 @@ def load_movies(
 ) -> dict[int, Movie]:
     """Movies by ID, with their genres and `user_streams`: where they stream
     on these services in this country (3 queries; 2 with no services)."""
-    streams = (
-        MovieAvailability.objects.filter(
-            country=country, kind__in=STREAMABLE_KINDS, provider_id__in=service_ids
-        )
-        .select_related("provider")
-        .order_by("provider__display_priority", "provider__name")
-    )
     movies = Movie.objects.prefetch_related(
         Prefetch("genres", queryset=Genre.objects.only("id", "tmdb_id", "name")),
-        Prefetch("availability", queryset=streams, to_attr="user_streams"),
+        Prefetch(
+            "availability",
+            queryset=user_streams(country, service_ids),
+            to_attr="user_streams",
+        ),
     ).in_bulk(movie_ids)
     return dict(movies.items())  # plain Movie values, for mypy
 
