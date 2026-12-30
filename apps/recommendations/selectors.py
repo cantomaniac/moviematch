@@ -88,8 +88,9 @@ def candidate_movies(
         hard_filters(deck, country=country, service_ids=service_ids)
     )
     # Never offer a movie the user had already swiped (US-3.3) or saved to
-    # their watchlist when the deck was made. Later changes don't count, so a
-    # deck rebuilt after its cache expires is still the same deck.
+    # their watchlist when the deck was made. Later additions don't count, so
+    # a deck rebuilt after its cache expires is still the same deck. (A movie
+    # removed from the watchlist since then can appear: nothing remembers it.)
     movies = movies.exclude(id__in=swiped_before(deck)).exclude(
         id__in=on_watchlist_before(deck)
     )

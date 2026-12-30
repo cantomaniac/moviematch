@@ -1,4 +1,4 @@
-"""GET and POST /watchlist/, PATCH /watchlist/{movie_id}/."""
+"""GET and POST /watchlist/, PATCH and DELETE /watchlist/{movie_id}/."""
 
 from base64 import b64encode
 from datetime import timedelta
@@ -47,6 +47,10 @@ def add(client, movie_id: Any):
 def set_watched(client, movie_id: int, watched: Any):
     url = reverse("swipes:watchlist-item", args=[movie_id])
     return client.patch(url, {"watched": watched}, format="json")
+
+
+def remove(client, movie_id: int):
+    return client.delete(reverse("swipes:watchlist-item", args=[movie_id]))
 
 
 def test_an_empty_watchlist(client):
@@ -174,6 +178,7 @@ def test_login_is_required(api_client):
     movie = make_movie("About Time")
     assert add(api_client, movie.pk).status_code == 401
     assert set_watched(api_client, movie.pk, True).status_code == 401
+    assert remove(api_client, movie.pk).status_code == 401
 
 
 # --- filters ---
@@ -453,3 +458,59 @@ def test_only_movies_on_your_own_list(client):
     assert set_watched(client, theirs.movie_id, True).status_code == 404
     theirs.refresh_from_db()
     assert theirs.watched_at is None
+
+
+# --- removing ---
+
+
+def test_removing_a_movie(client, user):
+    save(user, "Stays")
+    item = save(user, "Goes")
+
+    response = remove(client, item.movie_id)
+
+    assert (response.status_code, response.content) == (204, b"")
+    assert titles(client.get(WATCHLIST)) == ["Stays"]
+    assert remove(client, item.movie_id).status_code == 404  # already gone
+
+
+def test_removing_a_liked_movie_keeps_the_swipe(client, user):
+    movie = make_movie("About Time")
+    swipe_record(user, movie_id=movie.pk, decision="like")
+
+    remove(client, movie.pk)
+
+    assert not user.watchlist.exists()
+    assert Swipe.objects.get().decision == "like"
+
+
+def test_removing_a_watched_movie_records_it_as_seen(client, user):
+    item = save(user, "About Time", source="manual", watched_at=timezone.now())
+
+    remove(client, item.movie_id)
+
+    swipe = Swipe.objects.get()  # keeps it out of new decks
+    assert (swipe.user, swipe.movie_id, swipe.decision) == (user, item.movie_id, "seen")
+
+
+def test_removing_a_watched_movie_keeps_an_earlier_decision(client, user):
+    movie = make_movie("About Time")
+    swipe_record(user, movie_id=movie.pk, decision="like")
+    set_watched(client, movie.pk, True)
+
+    remove(client, movie.pk)
+
+    assert Swipe.objects.get().decision == "like"
+
+
+def test_removing_an_unwatched_movie_records_nothing(client, user):
+    remove(client, save(user, "About Time", source="manual").movie_id)
+
+    assert not Swipe.objects.exists()
+
+
+def test_you_cannot_remove_someone_elses(client):
+    theirs = save(make_user("other@example.com"), "About Time")
+
+    assert remove(client, theirs.movie_id).status_code == 404
+    assert WatchlistItem.objects.filter(pk=theirs.pk).exists()

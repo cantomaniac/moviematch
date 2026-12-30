@@ -160,3 +160,26 @@ def watchlist_set_watched(user: User, *, movie_id: int, watched: bool) -> Watchl
         item.watched_at = timezone.now() if watched else None
         item.save(update_fields=["watched_at", "updated_at"])
     return item
+
+
+@transaction.atomic
+def watchlist_remove(user: User, *, movie_id: int) -> bool:
+    """Take a movie off the watchlist. Returns False if it wasn't there.
+
+    The swipe stays: removing a movie you liked is not a change of taste. A
+    watched movie that was never swiped is saved as seen, because once it's
+    off the list nothing else would keep it out of new decks.
+    """
+    item = (
+        WatchlistItem.objects.select_for_update()
+        .filter(user=user, movie_id=movie_id)
+        .first()
+    )
+    if item is None:
+        return False
+    if item.watched_at is not None:
+        Swipe.objects.get_or_create(
+            user=user, movie_id=movie_id, defaults={"decision": Decision.SEEN}
+        )
+    item.delete()
+    return True

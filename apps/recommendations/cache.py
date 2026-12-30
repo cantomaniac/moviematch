@@ -4,8 +4,9 @@
 Building a deck runs the candidate query; reading the next cards shouldn't.
 So POST /decks/ stores the finished order, and GET /cards/ only loads the
 few movies it shows. Nothing clears these keys: a deck is temporary, and if
-one expires mid-swipe it's rebuilt the same (its shuffle is seeded from its
-ID).
+one expires mid-swipe it's rebuilt in the same order (its shuffle is seeded
+from its ID). One exception: a movie taken off the watchlist since then can
+appear in it.
 
 Values are plain lists of IDs and strings, not model instances, so they
 still load after a deploy changes the code.

@@ -194,3 +194,20 @@ class WatchlistItemView(APIView):
         return Response(
             WatchlistItemSerializer(selectors.with_card_data(user, item)).data
         )
+
+    @extend_schema(
+        tags=["watchlist"],
+        summary="Remove a movie",
+        description=(
+            "Your swipe stays, so a movie you liked still shapes your taste. A "
+            "movie you marked as watched won't come back in your decks."
+        ),
+        responses={
+            204: OpenApiResponse(description="Removed."),
+            **error_responses(401, 404),
+        },
+    )
+    def delete(self, request: Request, movie_id: int) -> Response:
+        if not services.watchlist_remove(cast(User, request.user), movie_id=movie_id):
+            raise Http404
+        return Response(status=status.HTTP_204_NO_CONTENT)

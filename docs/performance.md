@@ -19,8 +19,8 @@ only the movies on the page it returns.
 
 - "Before" is the same request with the deck's cache entry deleted, which
   runs the old path: the candidate query, re-ranking and reasons. It's also
-  what happens when a deck is more than 2 hours old; it's rebuilt the same
-  (its shuffle is seeded from its ID) and cached again.
+  what happens when a deck is more than 2 hours old; it's rebuilt in the
+  same order (its shuffle is seeded from its ID) and cached again.
 - Cached, a page costs the same 6 queries for 1, 10 or 30 cards (the deck,
   the user's services, the movies, their genres, their streams, plus the JWT
   user). Tests pin these counts.
