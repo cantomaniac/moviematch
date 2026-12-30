@@ -47,3 +47,7 @@ class WatchlistItemSerializer(serializers.ModelSerializer[WatchlistItem]):
 
 class WatchlistAddSerializer(serializers.Serializer[Any]):
     movie_id = serializers.IntegerField(min_value=1)
+
+
+class WatchlistUpdateSerializer(serializers.Serializer[Any]):
+    watched = serializers.BooleanField()

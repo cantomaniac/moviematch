@@ -2,6 +2,7 @@ from typing import cast
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import QuerySet
+from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import (
     OpenApiExample,
@@ -24,6 +25,7 @@ from apps.swipes.api.serializers import (
     SwipeSerializer,
     WatchlistAddSerializer,
     WatchlistItemSerializer,
+    WatchlistUpdateSerializer,
 )
 from apps.swipes.models import WatchlistItem, WatchlistSource
 from apps.users.models import User
@@ -42,8 +44,9 @@ class SwipeListView(APIView):
             "the decision instead of adding a second swipe: `201` the first "
             "time, `200` after that. A swiped movie leaves its deck's "
             "remaining cards and never comes back in your decks. A like adds "
-            "it to your watchlist, and changing that like removes it. Limited to "
-            "120 swipes a minute."
+            "it to your watchlist, and changing that like removes it. `seen` "
+            "marks a movie you matched on or added by hand as watched. Limited "
+            "to 120 swipes a minute."
         ),
         request=SwipeCreateSerializer,
         responses={
@@ -162,4 +165,32 @@ class WatchlistView(generics.ListAPIView[WatchlistItem]):
         return Response(
             WatchlistItemSerializer(selectors.with_card_data(user, item)).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class WatchlistItemView(APIView):
+    """One movie on the user's watchlist, by movie ID."""
+
+    @extend_schema(
+        tags=["watchlist"],
+        summary="Mark as watched",
+        description=(
+            "`true` sets `watched_at` to now; marking a movie again keeps the "
+            "first date. `false` clears it. A watched movie stays on the list."
+        ),
+        request=WatchlistUpdateSerializer,
+        responses={200: WatchlistItemSerializer, **error_responses(400, 401, 404)},
+    )
+    def patch(self, request: Request, movie_id: int) -> Response:
+        data = WatchlistUpdateSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        user = cast(User, request.user)
+        try:
+            item = services.watchlist_set_watched(
+                user, movie_id=movie_id, **data.validated_data
+            )
+        except WatchlistItem.DoesNotExist as exc:
+            raise Http404 from exc
+        return Response(
+            WatchlistItemSerializer(selectors.with_card_data(user, item)).data
         )

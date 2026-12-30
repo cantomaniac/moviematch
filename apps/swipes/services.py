@@ -6,6 +6,7 @@ from typing import Any, NamedTuple
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from apps.catalog.models import Movie
 from apps.recommendations.cache import cached_deck
@@ -34,13 +35,14 @@ def swipe_record(
     """Record a solo swipe; swiping the same movie again updates it (BR-1).
 
     A like also puts the movie on the watchlist; changing that like takes it
-    off again. Both happen in one transaction, so they can't disagree. Once
-    it commits, an update of the user's taste profile is queued.
+    off again; "seen" marks a movie that stays there as watched, and changing
+    that "seen" takes the mark back. All of it happens in one transaction, so
+    it can't disagree. Once it commits, an update of the user's taste profile
+    is queued.
 
     Safe under concurrent requests:
-    update_or_create locks an existing row, and if two requests both try to
-    create, the database's unique constraint lets one win and the other
-    updates. Raises ValidationError for an unknown movie or decision, or a
+    an existing row is locked, and if two requests both try to create, the
+    database's unique constraint lets one win and the other updates. Raises ValidationError for an unknown movie or decision, or a
     deck that isn't the user's.
 
     The deck is only for analytics, so it never blocks a swipe: a movie that
@@ -70,9 +72,16 @@ def swipe_record(
                 deck_id=str(deck.pk),
                 deck_created_at=deck.created_at.isoformat(),
             )
-    swipe, created = Swipe.objects.update_or_create(
+    # What update_or_create does, but we also need the swipe as it was before.
+    swipe, created = Swipe.objects.select_for_update().get_or_create(
         user=user, movie_id=movie_id, defaults=values
     )
+    if not created:
+        if swipe.decision == Decision.SEEN:
+            _unmark_seen(swipe)
+        for field, value in values.items():
+            setattr(swipe, field, value)
+        swipe.save(update_fields=[*values, "updated_at"])
     added = False
     if decision == Decision.LIKE:
         _, added = WatchlistItem.objects.get_or_create(
@@ -80,6 +89,12 @@ def swipe_record(
         )
     elif not created:
         _remove_liked(user, movie_id)
+    if decision == Decision.SEEN:
+        # Still there: a match, or added by hand. Keeps an earlier date.
+        # The swipe's own time, so _unmark_seen can tell who made the mark.
+        WatchlistItem.objects.filter(
+            user=user, movie_id=movie_id, watched_at__isnull=True
+        ).update(watched_at=swipe.updated_at, updated_at=swipe.updated_at)
     # robust: the swipe is saved, so a failure to queue is logged, not raised.
     transaction.on_commit(lambda: queue_taste_update(user.pk), robust=True)
     return SwipeResult(swipe, created, added)
@@ -93,6 +108,16 @@ def _may_be_in_deck(deck: DeckRequest, movie_id: int) -> bool:
     """
     cards = cached_deck(deck.pk)
     return cards is None or any(card_id == movie_id for card_id, _ in cards)
+
+
+def _unmark_seen(swipe: Swipe) -> None:
+    """Take back the watched mark this "seen" swipe made, before it changes.
+
+    A mark with any other time was made by hand, so it stays.
+    """
+    WatchlistItem.objects.filter(
+        user_id=swipe.user_id, movie_id=swipe.movie_id, watched_at=swipe.updated_at
+    ).update(watched_at=None, updated_at=timezone.now())
 
 
 def _remove_liked(user: User, movie_id: int) -> None:
@@ -120,3 +145,18 @@ def watchlist_add(user: User, *, movie_id: int) -> tuple[WatchlistItem, bool]:
     return WatchlistItem.objects.get_or_create(
         user=user, movie_id=movie_id, defaults={"source": WatchlistSource.MANUAL}
     )
+
+
+@transaction.atomic
+def watchlist_set_watched(user: User, *, movie_id: int, watched: bool) -> WatchlistItem:
+    """Mark a movie as watched, or as not watched after all.
+
+    Marking it again keeps the first date. Raises WatchlistItem.DoesNotExist
+    if it isn't on the user's watchlist.
+    """
+    # Locked, so a double tap can't overwrite the first date.
+    item = WatchlistItem.objects.select_for_update().get(user=user, movie_id=movie_id)
+    if watched != (item.watched_at is not None):
+        item.watched_at = timezone.now() if watched else None
+        item.save(update_fields=["watched_at", "updated_at"])
+    return item

@@ -32,8 +32,10 @@ only the movies on the page it returns.
 
 | Request | Median | Queries | Target |
 |---|---|---|---|
-| `POST /swipes/`, a first like (also saves to the watchlist) | 34 ms | 14 (8 are savepoints) | < 100 ms |
-| `POST /swipes/`, changing a like to a skip | 30 ms | 9 (4 are savepoints) | < 100 ms |
+| `POST /swipes/`, a first like (also saves to the watchlist) | 34 ms | 12 (6 are savepoints) | < 100 ms |
+| `POST /swipes/`, changing a like to a skip | 30 ms | 7 (2 are savepoints) | < 100 ms |
+
+Sending a `deck_id` adds one query, to check that the deck is yours.
 
 Reading cards now costs one more query: the deck's swiped movies, so they
 drop out of the page (`GET /cards/` cached: 7 including the JWT user).

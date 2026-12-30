@@ -1,6 +1,7 @@
-"""GET and POST /watchlist/."""
+"""GET and POST /watchlist/, PATCH /watchlist/{movie_id}/."""
 
 from base64 import b64encode
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -41,6 +42,11 @@ def titles(response) -> list[str]:
 
 def add(client, movie_id: Any):
     return client.post(WATCHLIST, {"movie_id": movie_id}, format="json")
+
+
+def set_watched(client, movie_id: int, watched: Any):
+    url = reverse("swipes:watchlist-item", args=[movie_id])
+    return client.patch(url, {"watched": watched}, format="json")
 
 
 def test_an_empty_watchlist(client):
@@ -165,7 +171,9 @@ def test_the_query_count_is_flat(client, user):
 
 def test_login_is_required(api_client):
     assert api_client.get(WATCHLIST).status_code == 401
-    assert add(api_client, make_movie("About Time").pk).status_code == 401
+    movie = make_movie("About Time")
+    assert add(api_client, movie.pk).status_code == 401
+    assert set_watched(api_client, movie.pk, True).status_code == 401
 
 
 # --- filters ---
@@ -343,3 +351,105 @@ def test_an_unknown_movie_is_a_400(client, movie_id):
 
 def test_adult_titles_cannot_be_added(client):
     assert add(client, make_movie("Hidden", adult=True).pk).status_code == 400
+
+
+# --- watched ---
+
+
+def test_marking_as_watched_and_back(client, user):
+    item = save(user, "About Time")
+
+    response = set_watched(client, item.movie_id, True)
+    assert response.status_code == 200
+    assert response.json()["watched_at"] is not None
+    assert titles(client.get(WATCHLIST, {"watched": "true"})) == ["About Time"]
+
+    assert set_watched(client, item.movie_id, False).json()["watched_at"] is None
+    assert titles(client.get(WATCHLIST, {"watched": "false"})) == ["About Time"]
+
+
+def test_the_marked_movie_says_where_it_streams(client, user):
+    netflix = make_provider("Netflix")
+    user.streaming_services.add(netflix)
+    item = save(user, "About Time")
+    make_availability(item.movie, netflix)
+
+    movie = set_watched(client, item.movie_id, True).json()["movie"]
+
+    assert movie["available_on"][0]["provider"]["name"] == "Netflix"
+
+
+@pytest.mark.parametrize("source", ["match", "collection", "manual"])
+def test_swiping_seen_marks_it_as_watched(user, source):
+    item = save(user, "About Time", source=source)
+
+    swipe_record(user, movie_id=item.movie_id, decision="seen")
+
+    item.refresh_from_db()
+    assert item.watched_at is not None
+
+
+def test_swiping_seen_keeps_the_first_date(user):
+    long_ago = timezone.now() - timedelta(days=30)
+    item = save(user, "About Time", source="match", watched_at=long_ago)
+
+    swipe_record(user, movie_id=item.movie_id, decision="seen")
+
+    item.refresh_from_db()
+    assert item.watched_at == long_ago
+
+
+@pytest.mark.parametrize("taps", [1, 2])
+@pytest.mark.parametrize("decision", ["like", "skip"])
+def test_correcting_a_mistaken_seen_unmarks_it(user, decision, taps):
+    item = save(user, "About Time", source="match")
+    for _ in range(taps):
+        swipe_record(user, movie_id=item.movie_id, decision="seen")
+
+    swipe_record(user, movie_id=item.movie_id, decision=decision)
+
+    item.refresh_from_db()
+    assert item.watched_at is None
+
+
+def test_correcting_seen_keeps_a_mark_made_by_hand(client, user):
+    item = save(user, "About Time", source="match")
+    set_watched(client, item.movie_id, True)
+    swipe_record(user, movie_id=item.movie_id, decision="seen")
+
+    swipe_record(user, movie_id=item.movie_id, decision="like")
+
+    item.refresh_from_db()
+    assert item.watched_at is not None
+
+
+def test_marking_it_again_keeps_the_first_date(client, user):
+    long_ago = timezone.now() - timedelta(days=30)
+    item = save(user, "About Time", watched_at=long_ago)
+
+    set_watched(client, item.movie_id, True)
+
+    item.refresh_from_db()
+    assert item.watched_at == long_ago
+
+
+@pytest.mark.parametrize("watched", [None, "maybe"])
+def test_watched_must_be_true_or_false(client, user, watched):
+    response = set_watched(client, save(user, "About Time").movie_id, watched)
+
+    assert response.status_code == 400
+    assert "watched" in response.json()["error"]["details"]
+
+
+def test_watched_is_required(client, user):
+    url = reverse("swipes:watchlist-item", args=[save(user, "About Time").movie_id])
+
+    assert client.patch(url, {}, format="json").status_code == 400
+
+
+def test_only_movies_on_your_own_list(client):
+    theirs = save(make_user("other@example.com"), "About Time")
+
+    assert set_watched(client, theirs.movie_id, True).status_code == 404
+    theirs.refresh_from_db()
+    assert theirs.watched_at is None
