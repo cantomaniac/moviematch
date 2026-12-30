@@ -141,6 +141,6 @@ class DeckCardsView(APIView):
         # page's movies are loaded.
         order = selectors.unswiped(deck.user, selectors.deck_order(deck))
         refs = order[:limit]
-        cards = selectors.load_cards(deck.user, refs)
+        cards = selectors.load_cards(deck, refs)
         data = {"cards": cards, "remaining": len(order) - len(refs)}
         return Response(DeckCardsSerializer(data).data)

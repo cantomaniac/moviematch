@@ -5,6 +5,7 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from apps.catalog.selectors import user_country
 from apps.recommendations.engine import taste
 from apps.recommendations.models import DeckRequest, TasteProfile
 from apps.recommendations.questionnaire import Era
@@ -24,13 +25,14 @@ def deck_create(
     language: str = "",
 ) -> DeckRequest:
     """Save one set of questionnaire answers as a DeckRequest, with the user's
-    taste at this moment.
+    taste, country and services at this moment.
 
     Raises django.core.exceptions.ValidationError with field errors, including
     when "only my services" is asked for but the user hasn't picked any: that
     deck would always be empty.
     """
-    if only_my_services and not user.streaming_services.exists():
+    service_ids = list(user.streaming_services.values_list("id", flat=True))
+    if only_my_services and not service_ids:
         raise ValidationError(
             {
                 "only_my_services": [
@@ -47,6 +49,8 @@ def deck_create(
         only_my_services=only_my_services,
         language=language,
         genre_weights=taste_weights(user),
+        country=user_country(user),
+        service_ids=service_ids,
     )
     # Field checks (choices, ranges) only. The DB constraints run on INSERT
     # anyway; checking them here first cost 13 extra queries per deck.

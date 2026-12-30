@@ -13,7 +13,15 @@ class DeckRequestAdmin(admin.ModelAdmin):
     list_select_related = ("user",)
     search_fields = ("=id", "user__email")
     raw_id_fields = ("user",)
-    readonly_fields = ("id", "genre_weights", "created_at", "updated_at", "movies")
+    readonly_fields = (
+        "id",
+        "genre_weights",
+        "country",
+        "service_ids",
+        "created_at",
+        "updated_at",
+        "movies",
+    )
     date_hierarchy = "created_at"
 
     @admin.display(description="Movies")
@@ -21,7 +29,7 @@ class DeckRequestAdmin(admin.ModelAdmin):
         """The deck in order, from the cache or rebuilt if it has expired."""
         if deck._state.adding:  # the "add" page: nothing to build yet
             return "-"
-        cards = selectors.load_cards(deck.user, selectors.deck_order(deck))
+        cards = selectors.load_cards(deck, selectors.deck_order(deck))
         if not cards:
             return "No movies match these answers."
         rows = format_html_join(

@@ -297,18 +297,18 @@ def warm_mean():
 
 @pytest.mark.usefixtures("catalog", "warm_mean")
 def test_create_query_count(client, django_assert_num_queries):
-    # taste, insert, services, scores, movies, genres (no services: no streams)
+    # services, taste, insert, scores, movies, genres (no services: no streams)
     with django_assert_num_queries(6):
         create(client)
 
 
 @pytest.mark.usefixtures("catalog", "warm_mean")
-def test_create_with_my_services_adds_one_check(
+def test_create_with_my_services_adds_the_streams(
     client, user, netflix, django_assert_num_queries
 ):
     user.streaming_services.add(netflix)
 
-    with django_assert_num_queries(8):
+    with django_assert_num_queries(7):
         create(client, only_my_services=True)
 
 
@@ -317,8 +317,8 @@ def test_cards_query_count(client, user, netflix, django_assert_num_queries):
     user.streaming_services.add(netflix)
     deck_id = create(client).json()["id"]
 
-    # deck, swiped, services, movies, genres, streams; order from the cache
-    with django_assert_num_queries(6):
+    # deck, swiped, movies, genres, streams; order from the cache
+    with django_assert_num_queries(5):
         client.get(cards_url(deck_id, 30))
 
 

@@ -14,7 +14,7 @@ only the movies on the page it returns.
 
 | Request | Before caching | After caching | Target |
 |---|---|---|---|
-| `GET /decks/{id}/cards/?limit=10` | 215–228 ms, 11 queries | **66–67 ms, 6 queries** (7 once swipes exist) | — |
+| `GET /decks/{id}/cards/?limit=10` | 215–228 ms, 11 queries | **66–67 ms, 6 queries** | — |
 | `POST /decks/` (builds the whole deck) | 212–250 ms, 6–7 queries | unchanged | < 300 ms |
 
 - "Before" is the same request with the deck's cache entry deleted, which
@@ -22,8 +22,10 @@ only the movies on the page it returns.
   what happens when a deck is more than 2 hours old; it's rebuilt in the
   same order (its shuffle is seeded from its ID) and cached again.
 - Cached, a page costs the same 6 queries for 1, 10 or 30 cards (the deck,
-  the user's services, the movies, their genres, their streams, plus the JWT
+  its swiped movies, the movies, their genres, their streams, plus the JWT
   user). Tests pin these counts.
+- The user's country and services are saved on the deck too, so a page
+  doesn't look them up, and changing them doesn't change the deck.
 - `POST /decks/` also reads the user's taste profile: one more
   query (7–8), and still 213 ms. The weights are saved on the deck, so
   rebuilding it needs no extra query and gives the same order.
@@ -38,7 +40,7 @@ only the movies on the page it returns.
 Sending a `deck_id` adds one query, to check that the deck is yours.
 
 Reading cards now costs one more query: the deck's swiped movies, so they
-drop out of the page (`GET /cards/` cached: 7 including the JWT user).
+drop out of the page (`GET /cards/` cached: 6 including the JWT user).
 
 ## Candidate query
 

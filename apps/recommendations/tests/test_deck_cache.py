@@ -11,7 +11,12 @@ from django.core.cache import cache
 from django.urls import reverse
 
 from apps.catalog.selectors import mean_rating
-from apps.catalog.tests.factories import make_genre, make_movie
+from apps.catalog.tests.factories import (
+    make_availability,
+    make_genre,
+    make_movie,
+    make_provider,
+)
 from apps.recommendations import cache as deck_cache
 from apps.recommendations import selectors
 from apps.recommendations.engine.moods import TMDBGenre as G
@@ -100,6 +105,32 @@ def test_an_expired_deck_is_rebuilt_the_same_and_cached_again(client):
     assert deck_cache.cached_deck(body["id"]) == first
 
 
+@pytest.mark.parametrize("expired", [False, True])
+def test_changing_your_services_or_country_leaves_the_deck_alone(
+    client, user, catalog, expired
+):
+    netflix = make_provider("Netflix")
+    for m in catalog:
+        make_availability(m, netflix, country="PL")
+    user.country = "PL"
+    user.save()
+    user.streaming_services.set([netflix])
+    answers = {"mood": "cozy", "only_my_services": True}
+    body = client.post(DECKS, answers, format="json").json()
+    before = client.get(cards_url(body["id"])).json()
+
+    user.streaming_services.clear()
+    user.country = "US"
+    user.save()
+    if expired:
+        cache.delete(deck_cache.deck_key(body["id"]))
+
+    after = client.get(cards_url(body["id"])).json()
+    assert after == before
+    assert len(after["cards"]) == 30
+    assert after["cards"][0]["movie"]["available_on"]
+
+
 def test_a_deck_is_kept_for_two_hours(client, monkeypatch, catalog):
     stored: dict[str, Any] = {}
 
@@ -147,8 +178,8 @@ def test_reading_cards_costs_the_same_for_any_page(client, django_assert_num_que
     deck_id = create(client)["id"]
 
     for limit in (1, 10, 30):
-        # deck, swiped, services, movies, genres (no services: no streams)
-        with django_assert_num_queries(5):
+        # deck, swiped, movies, genres (no services: no streams)
+        with django_assert_num_queries(4):
             client.get(cards_url(deck_id, limit))
 
 

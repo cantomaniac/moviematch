@@ -27,6 +27,7 @@ from apps.recommendations.selectors import (
     candidate_movies,
     facts_for,
 )
+from apps.recommendations.services import deck_create
 
 pytestmark = pytest.mark.django_db
 
@@ -55,7 +56,7 @@ def movie(genres_by_id: dict[Any, Any], genre_list=(), **extra: Any):
 
 
 def deck(user, **answers: Any) -> DeckRequest:
-    return DeckRequest.objects.create(user=user, **{"mood": "cozy", **answers})
+    return deck_create(user, **{"mood": "cozy", **answers})
 
 
 def titles(scored: list[ScoredMovie]) -> list[str]:
@@ -123,8 +124,8 @@ def test_no_matches_skip_the_second_step(user, django_assert_num_queries):
     d = deck(user)
     mean_rating()
 
-    # services, scores; nothing to load
-    with django_assert_num_queries(2):
+    # nothing to load
+    with django_assert_num_queries(1):  # the scores
         assert candidate_movies(d) == []
 
 
@@ -260,8 +261,10 @@ def test_no_country_means_the_default_country(user, genres, netflix, settings):
 
 def test_no_services_saved_means_no_candidates(user, genres):
     movie(genres)
+    # deck_create() refuses this; the query must still cope with it.
+    d = DeckRequest.objects.create(user=user, mood="cozy", only_my_services=True)
 
-    assert candidate_movies(deck(user, only_my_services=True)) == []
+    assert candidate_movies(d) == []
 
 
 # --- what each candidate carries ---
@@ -312,8 +315,8 @@ def test_query_count(user, genres, netflix, django_assert_num_queries):
     d = deck(user)
     mean_rating()  # warm the cache, as it is nearly always in production
 
-    # services, scores, movies, genres, streams
-    with django_assert_num_queries(5):
+    # scores, movies, genres, streams
+    with django_assert_num_queries(4):
         found = candidate_movies(d)
         for m in found:
             as_candidate(m)

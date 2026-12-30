@@ -53,6 +53,17 @@ class DeckRequest(TimeStampedModel):
         help_text="The user's taste when the deck was made: TMDB genre ID -> weight.",
     )
 
+    # Copies for the same reason: with the user's current settings, dropping a
+    # service would empty a deck that's half swiped.
+    country = models.CharField(
+        max_length=2, blank=True, help_text="Where the user was when it was made."
+    )
+    service_ids = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="IDs of the user's streaming services when it was made.",
+    )
+
     class Meta:
         ordering = ("-created_at",)
         indexes: ClassVar[list[models.Index]] = [

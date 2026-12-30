@@ -34,7 +34,6 @@ from apps.catalog.models import Genre, Movie, MovieAvailability
 from apps.catalog.selectors import (
     STREAMABLE_KINDS,
     mean_rating,
-    user_country,
     user_streams,
 )
 from apps.recommendations import cache as deck_cache
@@ -76,17 +75,11 @@ def candidate_movies(
     whole step 2. Step 2 then loads the winners by primary key.
 
     Movies swiped or on the watchlist before the deck was created are left out;
-    `exclude_movie_ids` leaves out more. Queries: the user's services, the
-    scores, the movies, their genres and their streams (plus the mean rating
-    once a day, when its cache is cold).
+    `exclude_movie_ids` leaves out more. Queries: the scores, the movies,
+    their genres and their streams (plus the mean rating once a day, when its
+    cache is cold).
     """
-    user = deck.user
-    country = user_country(user)
-    service_ids = list(user.streaming_services.values_list("id", flat=True))
-
-    movies = Movie.objects.visible().filter(
-        hard_filters(deck, country=country, service_ids=service_ids)
-    )
+    movies = Movie.objects.visible().filter(hard_filters(deck))
     # Never offer a movie the user had already swiped (US-3.3) or saved to
     # their watchlist when the deck was made. Later additions don't count, so
     # a deck rebuilt after its cache expires is still the same deck. (A movie
@@ -112,7 +105,9 @@ def candidate_movies(
 
     # Step 2: load the winners, with what the cards and reasons need.
     loaded = load_movies(
-        [movie_id for movie_id, *_ in scores], country=country, service_ids=service_ids
+        [movie_id for movie_id, *_ in scores],
+        country=deck.country,
+        service_ids=deck.service_ids,
     )
     return [
         ScoredMovie(
@@ -155,7 +150,7 @@ def load_movies(
     return dict(movies.items())  # plain Movie values, for mypy
 
 
-def hard_filters(deck: DeckRequest, *, country: str, service_ids: list[int]) -> Q:
+def hard_filters(deck: DeckRequest) -> Q:
     """Everything a movie must pass to be considered at all."""
     conditions = Q(vote_count__gte=MIN_VOTES)
     if deck.max_runtime is not None:
@@ -177,9 +172,9 @@ def hard_filters(deck: DeckRequest, *, country: str, service_ids: list[int]) -> 
             Exists(
                 MovieAvailability.objects.filter(
                     movie=OuterRef("pk"),
-                    country=country,
+                    country=deck.country,
                     kind__in=STREAMABLE_KINDS,
-                    provider_id__in=service_ids,
+                    provider_id__in=deck.service_ids,
                 )
             )
         )
@@ -286,8 +281,8 @@ def deck_cards(deck: DeckRequest) -> list[Card]:
     """The whole deck, in order: candidate query, re-ranking, reasons.
 
     The same deck always comes out the same, as long as the catalog hasn't
-    changed: the shuffle is seeded from its ID, and the taste is the copy
-    saved on the deck, not the user's current one.
+    changed: the shuffle is seeded from its ID, and the taste, country and
+    services are the copies saved on the deck, not the user's current ones.
     """
     # JSON object keys are strings; the engine uses TMDB's integer IDs.
     genre_weights = {int(g): weight for g, weight in deck.genre_weights.items()}
@@ -341,17 +336,16 @@ def deck_order(deck: DeckRequest) -> list[deck_cache.CardRef]:
     return order
 
 
-def load_cards(user: User, refs: Sequence[deck_cache.CardRef]) -> list[Card]:
+def load_cards(deck: DeckRequest, refs: Sequence[deck_cache.CardRef]) -> list[Card]:
     """Cards for these cached entries, in order (GET /cards/).
 
-    Loads only these movies: 4 queries for any page (3 with no services).
+    Loads only these movies: 3 queries for any page (2 with no services).
     A movie removed from the catalog since the deck was built is skipped.
     """
-    service_ids = list(user.streaming_services.values_list("id", flat=True))
     movies = load_movies(
         [movie_id for movie_id, _ in refs],
-        country=user_country(user),
-        service_ids=service_ids,
+        country=deck.country,
+        service_ids=deck.service_ids,
     )
     return [
         Card(movie=movies[movie_id], reasons=reasons)

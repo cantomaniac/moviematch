@@ -30,6 +30,7 @@ from apps.recommendations.engine.reasons import reasons
 from apps.recommendations.engine.scoring import BaseScore, base_score, bayesian_rating
 from apps.recommendations.models import DeckRequest
 from apps.recommendations.selectors import as_candidate, candidate_movies, facts_for
+from apps.recommendations.services import deck_create
 
 UNKNOWN_GENRE = 99_999  # a genre TMDB might add later; no mood mentions it
 BIGGEST_VOTE_COUNT = 2_147_483_647  # PositiveIntegerField's ceiling
@@ -215,9 +216,7 @@ def test_duplicate_streams_dont_duplicate_a_movie(user, genres):
     make_availability(m, disney)
     make_availability(m, disney, kind=MovieAvailability.Kind.FREE)
 
-    found = candidate_movies(
-        DeckRequest.objects.create(user=user, mood="cozy", only_my_services=True)
-    )
+    found = candidate_movies(deck_create(user, mood="cozy", only_my_services=True))
 
     assert len(found) == 1
     assert sorted(facts_for(found[0]).providers) == ["Disney Plus", "Netflix"]
